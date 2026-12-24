@@ -5071,7 +5071,7 @@ void coiled_fangstone( special_effect_t& effect )
 }
 
 // 1319397 Everything???
-// TODO: is this 50/50 primary/secondary? or 1 in 5 for each stat? 
+// TODO: is this 50/50 primary/secondary? or 1 in 5 for each stat?
 void experimental_azerite_infuser( special_effect_t& effect )
 {
   std::unordered_map<stat_e, buff_t*> buffs;
@@ -5312,7 +5312,7 @@ void enigmatic_constellation_carver( special_effect_t& effect )
   auto extra_stats = equip->driver()->effectN( 2 ).average( effect );
 
   auto buff_spell = effect.player->find_spell( buff_id );
-    
+
   struct enigmatic_constellation_carver_t : public generic_proc_t
   {
     stat_buff_t* player_buff;
@@ -5369,7 +5369,7 @@ void enigmatic_constellation_carver( special_effect_t& effect )
     void execute() override
     {
       generic_proc_t::execute();
-      
+
       player_buff->expire();
       player_buff->stats[ 0 ].amount = base_haste;
       player_buff->trigger();
@@ -5489,7 +5489,7 @@ void overloaded_titancore( special_effect_t& effect )
     {
       set_stat_from_effect_type( A_MOD_RATING, e.driver()->effectN( 1 ).average( e ) );
       set_refresh_behavior( buff_refresh_behavior::DISABLED );
-      set_cooldown( 0_ms );  // Handled by the special effect 
+      set_cooldown( 0_ms );  // Handled by the special effect
 
       titanic_strike = create_proc_action<generic_proc_t>( "titanic_strike", e, e.player->find_spell( 1327217 ) );
       titanic_strike->base_dd_min = titanic_strike->base_dd_max = e.driver()->effectN( 2 ).average( e );
@@ -5531,7 +5531,6 @@ void overloaded_titancore( special_effect_t& effect )
   crit_effect->name_str = "overheat_crit";
   crit_effect->spell_id = 1327171;
   crit_effect->custom_buff  = buff;
-  crit_effect->proc_flags_  = PF2_ALL_HIT;
   crit_effect->proc_flags2_ = PF2_CRIT;
 
   effect.player->special_effects.push_back( crit_effect );
@@ -5782,6 +5781,151 @@ void lights_justice( special_effect_t& effect )
 
   new dbc_proc_callback_t( effect.player, effect );
 }
+
+// Midnight's Edge
+// 1318080 Passive Driver
+// 1318081 Passive Buff
+// 1318086 Use Driver
+// 1322111 Stat Buff
+// 1322195 Missile Spell
+// 1318120 Damage Spell
+void midnights_edge( special_effect_t& effect )
+{
+  if ( unique_gear::create_fallback_buffs( effect, { "umbral_infinity" } ) )
+    return;
+
+  effect.player->sim->error( UNVERIFIED_IMPLEMENTATION,
+                             "Midnights Edge: Fight Club rules apply until publicly revealed" );
+
+  auto passive_driver = find_special_effect( effect.player, 1318080 );
+  assert( passive_driver && "Midnight's Edge missing passive driver effect" );
+
+  auto passive_buff_spell = effect.player->find_spell( 1318081 );
+  passive_driver->custom_buff = create_buff<buff_t>( effect.player, passive_buff_spell )
+                                    ->set_default_value( passive_driver->driver()->effectN( 3 ).average( effect ) );
+
+  new dbc_proc_callback_t( effect.player, *passive_driver );
+
+  struct midnights_edge_t : public generic_proc_t
+  {
+    struct cosmic_outburst_t : public generic_proc_t
+    {
+      buff_t* stacking_buff;
+      cosmic_outburst_t( const special_effect_t& e, const special_effect_t* passive_driver, const spell_data_t* s,
+                         buff_t* stacking_buff )
+        : generic_proc_t( e, "cosmic_outburst", s ), stacking_buff( stacking_buff )
+      {
+        aoe                 = -1;
+        reduced_aoe_targets = 8;
+        base_dd_min = base_dd_max = passive_driver->driver()->effectN( 2 ).average( e );
+        //base_multiplier *= role_mult( e );
+      }
+
+      double composite_da_multiplier( const action_state_t* s ) const override
+      {
+        double m = generic_proc_t::composite_da_multiplier( s );
+
+        m *= stacking_buff->check();
+
+        return m;
+      }
+    };
+
+    buff_t* stacking_buff;
+    stat_buff_t* player_buff;
+    midnights_edge_t( const special_effect_t& e, const special_effect_t* passive_driver )
+      : generic_proc_t( e, "ascend", e.driver() )
+    {
+      stacking_buff        = passive_driver->custom_buff;
+
+      impact_action        = new cosmic_outburst_t( e, passive_driver, e.player->find_spell( 1318120 ), stacking_buff );
+      add_child( impact_action );
+
+      auto stat_buff_spell = e.player->find_spell( 1322111 );
+      player_buff          = create_buff<stat_buff_t>( e.player, stat_buff_spell )->set_stat_from_effect_type( A_MOD_STAT, stacking_buff->default_value );
+      player_buff->set_max_stack( stacking_buff->max_stack() );
+    }
+
+    bool ready() override
+    {
+      if ( !stacking_buff->check() )
+        return false;
+
+      return generic_proc_t::ready();
+    }
+
+    void execute() override
+    {
+      generic_proc_t::execute();
+
+      player_buff->expire();
+      player_buff->trigger( stacking_buff->stack() );
+      stacking_buff->expire();
+    }
+  };
+
+  effect.execute_action = new midnights_edge_t( effect, passive_driver );
+}
+
+// Echoes of Midnight
+// 1323362 Driver, e1: damage per tick
+// 1323699 Missile
+// 1323577 DoT
+// 1323468 Vestiges of the Void 2pc
+void echoes_of_midnight( special_effect_t& effect )
+{
+  auto missile = effect.player->find_spell( 1323699 );
+  auto dot     = create_proc_action<generic_proc_t>( "lingering_infinity", effect, missile->effectN( 1 ).trigger() );
+
+  dot->school       = SCHOOL_COSMIC;  // spelldata says physical, tooltip says cosmic
+  dot->base_td      = effect.driver()->effectN( 1 ).average( effect );
+  dot->travel_speed = missile->missile_speed();
+
+  effect.execute_action = dot;
+
+  // Midnight's Edge has no item data yet, so the experimental option stands in for wearing it
+  const bool has_2pc = effect.player->sets->has_set_bonus( effect.player->specialization(), MID_VOTV, B2 ) ||
+                       effect.player->midnight_opts.experimental_midnights_edge;
+
+  if ( !has_2pc )
+  {
+    new dbc_proc_callback_t( effect.player, effect );
+    return;
+  }
+
+  struct echoes_of_midnight_cb_t final : public dbc_proc_callback_t
+  {
+    double base_ppm;
+    double ascended_mult;
+    buff_t* ascension = nullptr;
+
+    echoes_of_midnight_cb_t( const special_effect_t& e )
+      : dbc_proc_callback_t( e.player, e ),
+        base_ppm( e.rppm() ),
+        ascended_mult( 1.0 + e.player->find_spell( 1323468 )->effectN( 1 ).percent() )
+    {
+    }
+
+    void initialize() override
+    {
+      dbc_proc_callback_t::initialize();
+
+      // Midnight's Edge creates the buff
+      ascension = buff_t::find( listener, "ascension" );
+    }
+
+    void trigger( const proc_data_t& source_data, player_t* target, action_state_t* state,
+                  proc_trigger_type_e type ) override
+    {
+      rppm->set_frequency( base_ppm * ( ascension && ascension->check() ? ascended_mult : 1.0 ) );
+
+      dbc_proc_callback_t::trigger( source_data, target, state, type );
+    }
+  };
+
+  new echoes_of_midnight_cb_t( effect );
+}
+
 }  // namespace weapons
 
 namespace armors
@@ -6772,8 +6916,11 @@ void rune_of_voidtouched_orbs( special_effect_t& effect )
 }
 
 // 1324904 driver
+// 1325478 armed aura
 // 1325140 unleashed fire damage
+// 1325553 unleashed fire landing timer
 // 1325431 void-touched orbs damage
+// 1325357 void-touched orbs area spell
 void rune_of_critical_mass( special_effect_t& effect )
 {
   for ( const auto& cm : critical_mass_spells )
@@ -6794,29 +6941,51 @@ void rune_of_critical_mass( special_effect_t& effect )
     action->base_dd_min = action->base_dd_max =
         coeff * CRITICAL_MASS_MULT * action->data().effectN( 2 ).base_value() / orbs;
 
-    effect.execute_action = action;
-    effect.set_can_proc_from_procs( true );
-    effect.set_can_only_proc_from_class_abilities( false );
+    timespan_t orb_interval = 0_ms;
+    if ( cm.orbs )
+      orb_interval = timespan_t::from_millis( effect.player->find_spell( 1325357 )->effectN( 1 ).misc_value2() );
+    else
+      action->travel_delay = effect.player->find_spell( 1325553 )->duration().total_seconds();
 
-    // Only the core rune's own damage rolls the proc, not the player's abilities
+    // Class abilities roll the RPPM and arm the rune, the next core rune hit triggers it
+    auto armed = create_buff<buff_t>( effect.player, effect.player->find_spell( 1325478 ) );
+
+    effect.custom_buff = armed;
+    new dbc_proc_callback_t( effect.player, effect );
+
+    auto release          = new special_effect_t( effect.player );
+    release->name_str     = "rune_of_critical_mass_release";
+    release->spell_id     = cm.core_id;
+    release->proc_flags_  = effect.driver()->proc_flags();
+    release->proc_flags2_ = PF2_LANDED;
+    release->proc_chance_ = 1.0;
+    release->disable_action();  // its driver is the core rune's damage spell
+    release->set_can_proc_from_procs( true );
+    release->set_can_only_proc_from_class_abilities( false );
+    effect.player->special_effects.push_back( release );
+
     effect.player->callbacks.register_callback_trigger_function(
-        effect.spell_id, dbc_proc_callback_t::trigger_fn_type::CONDITION,
+        release->spell_id, dbc_proc_callback_t::trigger_fn_type::CONDITION,
         [ id = cm.core_id ]( auto, const auto&, auto, action_state_t* s, auto ) {
           return s && s->action->data().id() == id;
         } );
 
-    // Each orb is its own hit, all assumed to land at the same time
-    if ( orbs > 1 )
-    {
-      auto callback = [ action, orbs ]( auto, auto, player_t* t, auto ) {
-        for ( unsigned i = 0; i < orbs; i++ )
+    effect.player->callbacks.register_callback_execute_function(
+        release->spell_id, [ action, armed, orbs, orb_interval ]( auto, auto, player_t* t, auto ) {
+          armed->expire();
           action->execute_on_target( t );
-      };
 
-      effect.player->callbacks.register_callback_execute_function( effect.spell_id, callback );
-    }
+          for ( unsigned i = 1; i < orbs; i++ )
+          {
+            make_event( *action->sim, i * orb_interval, [ action, t ] {
+              if ( !t->is_sleeping() )
+                action->execute_on_target( t );
+            } );
+          }
+        } );
 
-    new dbc_proc_callback_t( effect.player, effect );
+    auto release_cb = new dbc_proc_callback_t( effect.player, *release );
+    release_cb->activate_with_buff( armed );
     return;
   }
 }
@@ -6933,41 +7102,43 @@ namespace fabled
 // 1328946 Driver
 void readiness( special_effect_t& effect )
 {
-  for ( auto action : effect.player->action_list )
-  {
-    if ( action->item && action->cooldown &&
-         ( action->item->slot == slot_e::SLOT_TRINKET_1 || action->item->slot == slot_e::SLOT_TRINKET_2 ) )
+  effect.player->register_init_finished_callback( [ &effect ]( player_t* p ) {
+    for ( auto action : effect.player->action_list )
     {
-      effect.player->sim->print_debug( "{} {} item recharge rate modified by {}% by {}", effect.player->name(), *action,
-                                       effect.driver()->effectN( 1 ).base_value(), *effect.driver() );
-
-      action->base_recharge_rate_multiplier /= 1.0 + effect.driver()->effectN( 1 ).percent();
-      action->cooldown->adjust_recharge_multiplier();
-      continue;
-    }
-
-    for ( size_t i = 1; i <= effect.driver()->effect_count(); i++ )
-    {
-      const auto& eff = effect.driver()->effectN( i );
-
-      if ( eff.type() != E_APPLY_AURA )
-        continue;
-
-      bool is_cdr = ( eff.subtype() == A_MOD_CHARGE_RECHARGE_RATE || eff.subtype() == A_MOD_RECHARGE_RATE ||
-                      eff.subtype() == A_MOD_RECHARGE_RATE_LABEL );
-
-      if ( !is_cdr )
-        continue;
-
-      if ( action->data().affected_by_all( eff ) && action->cooldown )
+      if ( action->item && action->cooldown &&
+           ( action->item->slot == slot_e::SLOT_TRINKET_1 || action->item->slot == slot_e::SLOT_TRINKET_2 ) )
       {
-        effect.player->sim->print_debug( "{} {} recharge rate modified by {}% by {}", effect.player->name(), *action,
-                                         eff.base_value(), eff );
-        action->base_recharge_rate_multiplier /= 1.0 + eff.percent();
+        effect.player->sim->print_debug( "{} {} item recharge rate modified by {}% by {}", effect.player->name(),
+                                         *action, effect.driver()->effectN( 1 ).base_value(), *effect.driver() );
+
+        action->base_recharge_rate_multiplier /= 1.0 + effect.driver()->effectN( 1 ).percent();
         action->cooldown->adjust_recharge_multiplier();
+        continue;
+      }
+
+      for ( size_t i = 1; i <= effect.driver()->effect_count(); i++ )
+      {
+        const auto& eff = effect.driver()->effectN( i );
+
+        if ( eff.type() != E_APPLY_AURA )
+          continue;
+
+        bool is_cdr = ( eff.subtype() == A_MOD_CHARGE_RECHARGE_RATE || eff.subtype() == A_MOD_RECHARGE_RATE ||
+                        eff.subtype() == A_MOD_RECHARGE_RATE_LABEL );
+
+        if ( !is_cdr )
+          continue;
+
+        if ( action->data().affected_by_all( eff ) && action->cooldown )
+        {
+          effect.player->sim->print_debug( "{} {} recharge rate modified by {}% by {}", effect.player->name(), *action,
+                                           eff.base_value(), eff );
+          action->base_recharge_rate_multiplier /= 1.0 + eff.percent();
+          action->cooldown->adjust_recharge_multiplier();
+        }
       }
     }
-  }
+  } );
 }
 
 // 1328806 Driver
@@ -7252,6 +7423,11 @@ void register_special_effects()
   register_special_effect( 1291718, bite_of_zuljan::venomfang );
   set_min_version( "12.1.5" );
   register_special_effect( 1309762, weapons::lights_justice );
+  set_min_version( "12.2.0" );
+  register_special_effect( 1318080, DISABLED_EFFECT ); // Midnight's Edge Passive
+  register_special_effect( 1318086, weapons::midnights_edge, true );  // Midnight's Edge Active
+  register_special_effect( 1323362, weapons::echoes_of_midnight );
+  register_special_effect( 1323468, DISABLED_EFFECT );  // Vestiges of the Void 2pc, handled by echoes_of_midnight
   reset_version_check();
   // Armor
   register_special_effect( 1271211, armors::eternal_voidsong_chain );

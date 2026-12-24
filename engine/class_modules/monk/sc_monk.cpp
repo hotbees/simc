@@ -1160,7 +1160,7 @@ struct rushing_wind_kick_t : monk_melee_attack_t
     {
       background = dual = true;
 
-      may_combo_strike = true;
+      // ww_mastery = true from combined_type_t
       aoe              = -1;
       split_aoe_damage = true;
 
@@ -1174,7 +1174,8 @@ struct rushing_wind_kick_t : monk_melee_attack_t
     {
       double cam = combined_type_t::composite_aoe_multiplier( state );
 
-      double count = std::min( as<double>( state->n_targets ),
+      // Currently the per target hit multiplier starts AFTER the first target in-game, so single taraget there is 0% amplification.
+      double count = std::min( as<double>( state->n_targets ) - (p()->bugs ? 1.0 : 0.0),
                                p()->talent.windwalker.rushing_wind_kick_action->effectN( 2 ).base_value() );
       double mult  = 1.0 + count * p()->talent.windwalker.rushing_wind_kick_action->effectN( 1 ).percent();
       cam *= mult;
@@ -1187,9 +1188,9 @@ struct rushing_wind_kick_t : monk_melee_attack_t
   {
     mid3_ww_2pc_t( monk_t *player ) : monk_spell_t( player, "void_explosion", player->tier.mid3.ww_2pc_damage )
     {
-      background = dual = true;
-      aoe               = -1;
-      split_aoe_damage  = player->sets->set( MONK_WINDWALKER, MID3, B2 )->effectN( 2 ).base_value();
+      background = dual   = true;
+      aoe                 = -1;
+      reduced_aoe_targets = player->sets->set( MONK_WINDWALKER, MID3, B2 )->effectN( 2 ).base_value();
 
       if ( const auto &effect = player->sets->set( MONK_WINDWALKER, MID3, B2 )->effectN( 1 ); effect.ok() )
         add_parse_entry( da_multiplier_effects )
@@ -1223,7 +1224,8 @@ struct rushing_wind_kick_t : monk_melee_attack_t
     if ( !player->talent.windwalker.rushing_wind_kick->ok() )
       return;
 
-    execute_action = new damage_t( player );
+    may_combo_strike = true;
+    execute_action   = new damage_t( player );
     add_child( execute_action );
 
     if ( !player->sets->has_set_bonus( MONK_WINDWALKER, MID3, B2 ) )

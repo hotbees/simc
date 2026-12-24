@@ -1,4 +1,4 @@
-SimulationCraft 1210-01 for World of Warcraft 12.1.7.71423 Live
+SimulationCraft 1210-01 for World of Warcraft 12.1.7.71586 Live
 Name             : Stun (id=56) 
 School           : Physical
 Spell Type       : Magic
@@ -252119,7 +252119,6 @@ Effects          :
                    Base Value: 0 | Scaled Value: 0 | Radius: 0 - 45 yards | Target: Source (22) -> Ally in Area (30)
 #2 (id=1305384)  : Dummy (3)
                    Base Value: 6153 | Scaled Value: 6153 | Target: Targeted Ally (21)
-Hotfixed         : Base Value (2051 -> 6153)
 Description      : $@spelldesc1279599
 
 Name             : Amani Extract (id=1263074) 
@@ -256510,7 +256509,6 @@ Effects          :
                    Base Value: 0 | Scaled Value: 0 | Target: Targeted Enemy (6)
 #2 (id=1303770)  : Dummy (3)
                    Base Value: 2931 | Scaled Value: 2931 | Target: Self (1)
-Hotfixed         : Base Value (977 -> 2931)
 #3 (id=1305330)  : Trigger Spell (64): Rune of Lingering
                    Base Value: 0 | Scaled Value: 0 | Trigger Spell: 1287663 | Target: Targeted Enemy (6)
 Description      : $@spelldesc1279596
@@ -256526,7 +256524,6 @@ Effects          :
                    Base Value: 0 | Scaled Value: 0 | Target: Targeted Ally (21)
 #2 (id=1303771)  : Dummy (3)
                    Base Value: 6153 | Scaled Value: 6153 | Target: Self (1)
-Hotfixed         : Base Value (2051 -> 6153)
 #3 (id=1305331)  : Trigger Spell (64): Rune of Lingering
                    Base Value: 0 | Scaled Value: 0 | Trigger Spell: 1287665 | Target: Targeted Ally (21)
 Description      : $@spelldesc1279596
@@ -256543,7 +256540,6 @@ Effects          :
                    Base Value: 0 | Scaled Value: 0 | Radius: 0 - 45 yards | Target: Source (22) -> Enemy in Area (15)
 #2 (id=1305382)  : Dummy (3)
                    Base Value: 2931 | Scaled Value: 2931 | Radius: 0 - 45 yards | Target: Source (22) -> Enemy in Area (15)
-Hotfixed         : Base Value (977 -> 2931)
 Description      : $@spelldesc1279599
 
 Name             : Rune of Void-Touched Orbs (desc=Core Rune) (id=1287255) [Hidden] 
@@ -256641,7 +256637,6 @@ Effects          :
                    Base Value: 0 | Scaled Value: 0 | Target: Targeted Enemy (6)
 #2 (id=1305316)  : Dummy (3)
                    Base Value: 2931.5 | Scaled Value: 2931.5 | Target: Self (1)
-Hotfixed         : Base Value (977 -> 2931.5)
 Description      : $@spelldesc1287555
 Tooltip          : Suffering $w1 Cosmic damage every $t1 sec.
 
@@ -256658,7 +256653,6 @@ Effects          :
                    Base Value: 0 | Scaled Value: 0 | Target: Targeted Ally (21)
 #2 (id=1305320)  : Dummy (3)
                    Base Value: 6153 | Scaled Value: 6153 | Target: Self (1)
-Hotfixed         : Base Value (2051 -> 6153)
 Description      : $@spelldesc1287555
 Tooltip          : Healing $w1 every $t1 sec.
 
@@ -256732,7 +256726,6 @@ Effects          :
                    Base Value: 0 | Scaled Value: 0 | Target: Self (1)
 #2 (id=1305706)  : Dummy (3)
                    Base Value: 6153 | Scaled Value: 6153 | Target: Self (1)
-Hotfixed         : Base Value (2051 -> 6153)
 Description      : $@spelldesc1279603
 
 Name             : Rune of Void-Tainted Shell (desc=Core Rune) (id=1287955) 
@@ -256747,12 +256740,10 @@ Effects          :
                    Affected School(s): All
 #2 (id=1305780)  : Dummy (3)
                    Base Value: 19776 | Scaled Value: 19776 | Target: Self (1)
-Hotfixed         : Base Value (6592 -> 19776)
 #3 (id=1305789)  : Apply Aura (6) | Periodic Damage (3): cosmic every 1 seconds
                    Base Value: 0 | Scaled Value: 0 | Target: Self (1)
 #4 (id=1305790)  : Dummy (3)
                    Base Value: 9888 | Scaled Value: 9888 | Target: Self (1)
-Hotfixed         : Base Value (3296 -> 9888)
 Description      : $@spelldesc1279604
 Tooltip          : $?$w1>1[Absorbs $w1 damage.
 ][]Suffering $w3 Cosmic damage every $t3 sec.
@@ -266516,7 +266507,6 @@ Attributes       : Passive (6), Do Not Display (Spellbook, Aura Icon, Combat Log
 Effects          :
 #1 (id=1361883)  : Apply Aura (6) | Dummy (4)
                    Base Value: 50 | Scaled Value: 50 | Target: Self (1)
-Hotfixed         : Base Value (20 -> 50)
 Description      : Your Rune of $?a1279610[Burning Haste]?a1279609[Critical Power]?a1279612[Masterful Cunning][the Versatile Warrior] grants $s1% more $?a1279610[Haste]?a1279609[Critical Strike]?a1279612[Mastery][Versatility].
 
 Name             : Rune of Critical Mass (id=1324904) [Passive, Hidden] 
@@ -266554,7 +266544,6 @@ Effects          :
                    Base Value: 0 | Scaled Value: 0 | Radius: 0 - 10 yards | Target: Current Target (25) -> at Enemy in Area (16)
 #2 (id=1362945)  : Dummy (3)
                    Base Value: 13188 | Scaled Value: 13188 | Target: Current Target (25)
-Hotfixed         : Base Value (4396.5 -> 13188)
 Description      : Your Rune of Unleashed Fire has a chance to trigger an inferno dealing $<fireAOEDmg> Fire damage split among enemies within $a1 yards. 
 Variables        : $basePoints=$?a1288183[${((1/100*$1288183w1))}][${((1/100*$1288183s1))}]
 $voidDmg=${$<basePoints>*$1286716s2}
@@ -266601,7 +266590,6 @@ Effects          :
                    Base Value: 0 | Scaled Value: 0 | Misc Value: 3 | Radius: 0 - 5 yards | Target: at Target (63) -> at Enemy in Area (16)
 #2 (id=1362799)  : Dummy (3)
                    Base Value: 13188.5 | Scaled Value: 13188.5 | Target: Current Target (25)
-Hotfixed         : Base Value (4396.5 -> 13188.5)
 Description      : Your Rune of Void-Touched Orbs calls down a series of $q1 unstable void orbs that deal $<voidAOEDmg> Void damage split among enemies within $a1 yards. 
 Variables        : $basePoints=$?a1288183[${((1/100*$1288183w1))}][${((1/100*$1288183s1))}]
 $voidDmg=${$<basePoints>*$1286716s2}
@@ -266624,7 +266612,6 @@ Effects          :
                    Base Value: 0 | Scaled Value: 0 | Misc Value: 3 | Radius: 0 - 5 yards | Target: at Target (63) -> At Ally in Area (31)
 #2 (id=1362809)  : Dummy (3)
                    Base Value: 27687 | Scaled Value: 27687 | Target: Current Target (25)
-Hotfixed         : Base Value (9229.5 -> 27687)
 Description      : Your Rune of Void-Touched Orbs calls down a series of $q1 unstable void orbs that restore $<voidAOEHealing> health split among allies within $a1 yards.
 Variables        : $basePoints=$?a1288183[${((1/100*$1288183w1))}][${((1/100*$1288183s1))}]
 $voidDmg=${$<basePoints>*$1286716s2}
@@ -266661,7 +266648,6 @@ Effects          :
                    Base Value: 0 | Scaled Value: 0 | Radius: 0 - 15 yards | Target: at Target (63) -> At Ally in Area (31)
 #2 (id=1362947)  : Dummy (3)
                    Base Value: 27687 | Scaled Value: 27687 | Target: Current Target (25)
-Hotfixed         : Base Value (9229.5 -> 27687)
 Description      : Your Rune of Unleashed Fire has a chance to trigger a healing inferno restoring $<fireAOEHealing> health split among allies within $a1 yards.
 Variables        : $basePoints=$?a1288183[${((1/100*$1288183w1))}][${((1/100*$1288183s1))}]
 $voidDmg=${$<basePoints>*$1286716s2}
@@ -267278,7 +267264,8 @@ Range            : 100 yards
 Attributes       : Allow While Mounted (24), Aura Is Debuff (26), Allow While Sitting (27), No Redirection (35), Allow While Stealthed (37), No Reflection (39), Allow While Invisible (78), Not an Action (92), Suppress Caster Procs (112), Do Not Display Range (126), No Cast Log (128), Allow Cast While Casting (135), Allow While Stunned (163), Extra Initial Period (169), Do Not Display Duration (170), Allow While Fleeing (177), Allow While Confused (178), AI Doesn't Face Target (179), Allow While Charmed (261), Allow Cast While Channeling (308), Charge/JumpCharge - Use Absolute Speed (329), Do Not Display Cast Time (441)
 Effects          :
 #1 (id=1367091)  : Jump to Destiantion (213)
-                   Base Value: 0 | Scaled Value: 0 | Value Multiplier: 45 | Misc Value 2: 15 | Radius: 0 - 1 yards | Mechanic: Knockback | Target: at Area (87) -> Random in Area (86)
+                   Base Value: 0 | Scaled Value: 0 | Value Multiplier: 45 | Misc Value 2: 15 | Radius: 0 - 1 yards | Mechanic: Stun | Target: at Area (87) -> Random in Area (86)
+Hotfixed         : Mechanic (6 -> 12)
 Description      : $@spelldesc1328184
 
 Name             : Perdition (id=1328250) [Hidden] 
@@ -268057,12 +268044,15 @@ Name             : Unlocked Potential (id=1331772) [Passive]
 Class            : 
 School           : Physical
 Spell Type       : None
-Duration         : Aura (infinite)
 Attributes       : Passive (6), Do Not Display Range (126), Not In Spellbook (143), Do Not Display Duration (170), No Cooldown On Tooltip (192), Don't Cause Spell Pushback (230), Do Not Display Power Cost (303), Do Not Log on Learn (355), Displayed Outside Of Spellbook (432), Do Not Display Cast Time (441), Hide Passive From Tooltip (451), Unknown (454), Unknown (501)
 Effects          :
 #1 (id=1372513)  : Apply Aura (6) | Dummy (4)
                    Base Value: 0 | Scaled Value: 0 | Target: Self (1)
 Description      : You may now find class-specific powers in the Tales of the Storyteller that you have learned from the Scribe.
+
+When you are offered a class-power you will see three choices instead of two.
+
+When you have learned every class-power for your class, power selections will always offer three choices.
 
 Additionally, you begin the Tales of the Storyteller with an extra power.
 
@@ -268292,6 +268282,7 @@ Effects          :
 Description      : The primary target of $@spellname1328661 suffers damage every $1332954t1 sec until they die. The longer you empowered $@spellname1328661, the stronger this effect is.
 
 Name             : Scour Thy Soul (id=1332954) 
+Hotfixed         : Attributes
 Class            : 
 School           : Fire
 Spell Type       : Magic
@@ -268299,7 +268290,7 @@ Range            : 100 yards
 Duration         : 600 seconds
 Stacks           : 5 maximum
 Proc Chance      : 101%
-Attributes       : Do Not Sheath (18), No Aura Icon (60), Do Not Display Duration (170), Periodic Can Crit (265), Aura Points On Client (268)
+Attributes       : Do Not Sheath (18), Do Not Display Duration (170), Periodic Can Crit (265), Aura Points On Client (268)
 Aura Interrupt   : Leave Combat (31)
 Effects          :
 #1 (id=1374226)  : Apply Aura (6) | Periodic Damage (3): fire every 2 seconds
