@@ -176,6 +176,11 @@ nn_policy_data_t read_nn_policy( const std::string& path )
     layer.bias.reserve( layer.n_out );
     r.parse_numbers( r.expect( "bias line" ), layer.n_out, layer.bias );
 
+    layer.columns.resize( layer.weights.size() );
+    for ( std::size_t o = 0; o < layer.n_out; ++o )
+      for ( std::size_t k = 0; k < layer.n_in; ++k )
+        layer.columns[ k * layer.n_out + o ] = layer.weights[ o * layer.n_in + k ];
+
     expected_in = layer.n_out;
     data.layers.push_back( std::move( layer ) );
   }

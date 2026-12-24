@@ -48,6 +48,7 @@ struct nn_layer_t
   nn_activation_e activation = nn_activation_e::LINEAR;
   std::vector<double> weights;  // row-major, n_out x n_in
   std::vector<double> bias;     // n_out
+  std::vector<double> columns;  // weights transposed: column-major, n_in x n_out
 
   double weight( std::size_t out, std::size_t in ) const
   { return weights[ out * n_in + in ]; }

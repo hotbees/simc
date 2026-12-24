@@ -14531,20 +14531,32 @@ action_t* player_t::select_policy_action( execute_type et )
   std::vector<double> next;
   for ( const nn_layer_t& layer : parsed_policy->layers )
   {
-    next.assign( layer.n_out, 0.0 );
-    for ( std::size_t o = 0; o < layer.n_out; o++ )
+    // Accumulate one input at a time so the inner loop vectorizes. Each output still adds its terms
+    // to the bias in input order, so results are bit-identical to the row-wise loop.
+    next.assign( layer.bias.begin(), layer.bias.end() );
+    double* __restrict y      = next.data();
+    const std::size_t n_out = layer.n_out;
+    for ( std::size_t k = 0; k < layer.n_in; k++ )
     {
-      const double* w = &layer.weights[ o * layer.n_in ];
-      double s = layer.bias[ o ];
-      for ( std::size_t k = 0; k < layer.n_in; k++ )
-        s += w[ k ] * cur[ k ];
-      switch ( layer.activation )
-      {
-        case nn_activation_e::RELU:   s = std::max( s, 0.0 ); break;
-        case nn_activation_e::TANH:   s = std::tanh( s );     break;
-        case nn_activation_e::LINEAR: break;
-      }
-      next[ o ] = s;
+      const double x = cur[ k ];
+      if ( x == 0.0 )  // common after ReLU
+        continue;
+      const double* __restrict w = &layer.columns[ k * n_out ];
+      for ( std::size_t o = 0; o < n_out; o++ )
+        y[ o ] += w[ o ] * x;
+    }
+    switch ( layer.activation )
+    {
+      case nn_activation_e::RELU:
+        for ( std::size_t o = 0; o < n_out; o++ )
+          y[ o ] = std::max( y[ o ], 0.0 );
+        break;
+      case nn_activation_e::TANH:
+        for ( std::size_t o = 0; o < n_out; o++ )
+          y[ o ] = std::tanh( y[ o ] );
+        break;
+      case nn_activation_e::LINEAR:
+        break;
     }
     std::swap( cur, next );
   }
