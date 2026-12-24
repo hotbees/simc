@@ -414,9 +414,12 @@ public:
     buff_t* demonsurge;
     buff_t* voidsurge;
     buff_t* volatile_instinct;
+    buff_t* reapers_toll;
 
     // Set Bonuses
-    buff_t* soulburst;  // MID2 Devourer 2p
+    buff_t* soulburst;        // MID2 Devourer 2p
+    buff_t* star_remnant;     // MID3 Devourer 4p
+    buff_t* void_immolation;  // MID3 Vengeance 4p
   } buff;
 
   // Talents
@@ -863,7 +866,6 @@ public:
     const spell_data_t* cycle_of_hatred_buff;
     const spell_data_t* furious_throws_damage;
     const spell_data_t* collective_anguish;
-    const spell_data_t* collective_anguish_damage;
     const spell_data_t* essence_break_proc_damage;
     const spell_data_t* empowered_eye_beam_buff;
     const spell_data_t* empowered_eye_beam_damage;
@@ -957,6 +959,7 @@ public:
     const spell_data_t* predators_wake;
     const spell_data_t* pierce_the_veil;
     const spell_data_t* reapers_toll;
+    const spell_data_t* reapers_toll_buff;
     const spell_data_t* volatile_instinct;
     const spell_data_t* demonsurge_meta_trigger;
   } hero_spec;
@@ -965,22 +968,31 @@ public:
   struct set_bonuses_t
   {
     // Devourer
-    const spell_data_t* stars_fury;  // MID1 Devourer 4pc Energize
     const spell_data_t* mid2_devourer_2pc;
     const spell_data_t* mid2_devourer_4pc;
-    const spell_data_t* soulburst_buff;    // MID2 Devourer 2pc buff
-    const spell_data_t* soulburst_damage;  // MID2 Devourer 2pc damage
 
     // Havoc
     const spell_data_t* mid2_havoc_4pc;
 
     // Vengeance
     const spell_data_t* mid1_vengeance_4pc;
-    const spell_data_t* explosion_of_the_soul;
     const spell_data_t* mid2_vengeance_2pc;
     const spell_data_t* mid2_vengeance_4pc;
+    const spell_data_t* mid3_vengeance_2pc;
+    const spell_data_t* mid3_vengeance_4pc;
 
     // Auxilliary
+    const spell_data_t* stars_fury;              // MID1 Devourer 4pc Energize
+    const spell_data_t* soulburst_buff;          // MID2 Devourer 2pc buff
+    const spell_data_t* soulburst_damage;        // MID2 Devourer 2pc damage
+    const spell_data_t* star_remnant_buff;       // MID3 Devourer 4pc buff
+    const spell_data_t* star_remnant_damage;     // MID3 Devourer 4pc buff
+    const spell_data_t* void_beam;               // MID3 Havoc 4pc
+    const spell_data_t* void_strike;             // MID3 Havoc 4pc
+    const spell_data_t* explosion_of_the_soul;   // MID1 Vengeance 4pc damage
+    const spell_data_t* void_immolation_buff;    // MID3 Vengeance 4pc buff
+    const spell_data_t* void_immolation_damage;  // MID3 Vengeance 4pc initial damage
+    const spell_data_t* void_explosion;          // MID3 Vengeance 2pc tick
   } set_bonuses;
 
   // Mastery Spells
@@ -1198,11 +1210,16 @@ public:
     attack_t* essence_break_proc                                   = nullptr;
     spell_t* glaive_tempest                                        = nullptr;
     spell_t* collective_anguish                                    = nullptr;
+    spell_t* void_beam                                             = nullptr;  // Havoc MID3 4p
+    spell_t* void_strike                                           = nullptr;  // Havoc MID3 4p
 
     // Vengeance
-    spell_t* infernal_armor = nullptr;
-    spell_t* retaliation    = nullptr;
-    heal_t* frailty_heal    = nullptr;
+    spell_t* infernal_armor       = nullptr;
+    spell_t* retaliation          = nullptr;
+    heal_t* frailty_heal          = nullptr;
+    spell_t* void_explosion       = nullptr;  // Vengeance MID3 2p
+    spell_t* void_immolation      = nullptr;  // Vengeance MID3 4p
+    spell_t* void_immolation_tick = nullptr;  // Vengeance MID3 4p
 
     // Aldrachi Reaver
     attack_t* art_of_the_glaive = nullptr;
@@ -2277,10 +2294,20 @@ public:
     // Vengeance
     if ( dh()->talent.vengeance.vulnerability->ok() )
     {
-      ab::parse_target_effects( d_fn( &demon_hunter_td_t::debuffs_t::frailty ), dh()->spec.frailty_debuff,
-                                effect_mask_t( false ).enable( 4, 5 ),
-                                dh()->talent.vengeance.vulnerability->effectN( 1 ).percent() +
-                                    dh()->talent.vengeance.soulcrush->effectN( 4 ).percent() );
+      ab::parse_target_effects(
+          d_fn( &demon_hunter_td_t::debuffs_t::frailty, false ), dh()->spec.frailty_debuff,
+          effect_mask_t( false ).enable( 4, 5 ), [ this ]( double v ) {
+            double vulnerability_value   = dh()->talent.vengeance.vulnerability->effectN( 1 ).percent();
+            double soulcrush_value       = dh()->talent.vengeance.soulcrush->effectN( 4 ).percent();
+            double void_immolation_value = 0.0;
+
+            if ( dh()->sets->has_set_bonus( DEMON_HUNTER_VENGEANCE, MID3, B4 ) && dh()->buff.void_immolation->check() )
+            {
+              void_immolation_value = std::max( dh()->buff.void_immolation->check_value(), 0.0 );
+            }
+
+            return vulnerability_value + soulcrush_value + void_immolation_value;
+          } );
     }
 
     // Vengeance Demon Hunter's DF S2 tier set spell data is baked into Fiery Brand's spell data at effect #4.
@@ -3215,7 +3242,12 @@ struct hungering_slash_trigger_t : BASE
     BASE::execute();
 
     if ( BASE::dh()->talent.devourer.hungering_slash->ok() )
-      BASE::dh()->buff.hungering_slash->trigger();
+    {
+      if ( BASE::dh()->talent.scarred.demonsurge->ok() && BASE::dh()->buff.metamorphosis->check() )
+        BASE::dh()->buff.reapers_toll->trigger();
+      else
+        BASE::dh()->buff.hungering_slash->trigger();
+    }
   }
 };
 
@@ -4064,8 +4096,13 @@ struct eye_beam_base_t : public student_of_suffering_trigger_t<final_breath_trig
     // Collective Anguish
     if ( dh()->active.collective_anguish )
     {
-      dh()->active.collective_anguish->set_target( target );
-      dh()->active.collective_anguish->execute();
+      dh()->active.collective_anguish->execute_on_target( target );
+    }
+
+    // Void Beam
+    if ( dh()->active.void_beam )
+    {
+      dh()->active.void_beam->execute_on_target( target );
     }
   }
 
@@ -4433,6 +4470,18 @@ struct sigil_of_flame_t : public demon_hunter_spell_t
       dot_behavior        = dot_behavior_e::DOT_REFRESH_DURATION;
     }
 
+    void execute() override
+    {
+      demon_hunter_sigil_t::execute();
+
+      if ( dh()->set_bonuses.mid3_vengeance_2pc->ok() )
+      {
+        make_event<delayed_execute_event_t>(
+            *sim, dh(), dh()->active.void_explosion, target,
+            timespan_t::from_seconds( dh()->set_bonuses.mid3_vengeance_2pc->effectN( 1 ).base_value() ) );
+      }
+    }
+
     void impact( action_state_t* s ) override
     {
       demon_hunter_sigil_t::impact( s );
@@ -4508,8 +4557,8 @@ struct collective_anguish_t : public demon_hunter_spell_t
 {
   struct collective_anguish_tick_t : public demon_hunter_spell_t
   {
-    collective_anguish_tick_t( util::string_view name, demon_hunter_t* p )
-      : demon_hunter_spell_t( name, p, p->spec.collective_anguish_damage )
+    collective_anguish_tick_t( util::string_view n, demon_hunter_t* p, const spell_data_t* s )
+      : demon_hunter_spell_t( n, p, s )
     {
       dual = true;
       aoe  = -1;
@@ -4523,7 +4572,8 @@ struct collective_anguish_t : public demon_hunter_spell_t
     dual                 = true;
     tick_on_application  = false;
 
-    tick_action = p->get_background_action<collective_anguish_tick_t>( "collective_anguish_tick" );
+    tick_action =
+        p->get_background_action<collective_anguish_tick_t>( "collective_anguish_tick", data().effectN( 1 ).trigger() );
   }
 
   // Behaves as a channeled spell, although we can't set channeled = true since it is background
@@ -4533,6 +4583,57 @@ struct collective_anguish_t : public demon_hunter_spell_t
 
     // Channeled dots get haste snapshotted in action_t::init() and we replicate that here
     update_flags &= ~STATE_HASTE;
+  }
+};
+
+// Void Beam ================================================================
+
+struct void_beam_t : public demon_hunter_spell_t
+{
+  struct void_beam_tick_t : public demon_hunter_spell_t
+  {
+    void_beam_tick_t( util::string_view n, demon_hunter_t* p, const spell_data_t* s ) : demon_hunter_spell_t( n, p, s )
+    {
+      dual = true;
+      aoe  = -1;
+    }
+  };
+
+  void_beam_t( util::string_view name, demon_hunter_t* p ) : demon_hunter_spell_t( name, p, p->set_bonuses.void_beam )
+  {
+    may_miss = channeled = false;
+    dual                 = true;
+    tick_on_application  = false;
+
+    tick_action = p->get_background_action<void_beam_tick_t>( "void_beam_tick", data().effectN( 1 ).trigger() );
+  }
+
+  // Behaves as a channeled spell, although we can't set channeled = true since it is background
+  void init() override
+  {
+    demon_hunter_spell_t::init();
+
+    // Channeled dots get haste snapshotted in action_t::init() and we replicate that here
+    update_flags &= ~STATE_HASTE;
+  }
+
+  void last_tick( dot_t* d ) override
+  {
+    demon_hunter_spell_t::last_tick( d );
+
+    // it executes on the player's current target, not necessarily who they were
+    // targeting when they cast Eye Beam
+    dh()->active.void_strike->execute_on_target( dh()->target );
+  }
+};
+
+// Void Strike ==============================================================
+
+struct void_strike_t : public demon_hunter_spell_t
+{
+  void_strike_t( util::string_view name, demon_hunter_t* p )
+    : demon_hunter_spell_t( name, p, p->set_bonuses.void_strike )
+  {
   }
 };
 
@@ -4588,6 +4689,102 @@ struct infernal_strike_t : public doomsayer_trigger_t<demon_hunter_spell_t>
 };
 
 // Immolation Aura ==========================================================
+
+struct void_immolation_t : public demon_hunter_spell_t
+{
+  struct void_immolation_damage_t : demon_hunter_spell_t
+  {
+    bool initial;
+
+    void_immolation_damage_t( util::string_view name, demon_hunter_t* p, const spell_data_t* s, bool initial )
+      : demon_hunter_spell_t( name, p, s ), initial( initial )
+    {
+      background = dual = true;
+      aoe               = -1;
+
+      // Rename gain for periodic energizes. Initial hit action doesn't energize.
+      gain = p->get_gain( "void_immolation_tick" );
+      if ( !initial )
+      {
+        energize_amount = data().effectN( 3 ).base_value();
+      }
+    }
+
+    void impact( action_state_t* s ) override
+    {
+      demon_hunter_spell_t::impact( s );
+
+      if ( result_is_hit( s->result ) )
+      {
+        bool spawn_fallout_soul = false;
+        if ( dh()->talent.vengeance.fallout->ok() )
+        {
+          spawn_fallout_soul = s->n_targets == 1 || rng().roll( 0.60 );
+        }
+
+        if ( initial && spawn_fallout_soul )
+        {
+          dh()->spawn_soul_fragment( dh()->proc.soul_fragment_from_fallout, soul_fragment::LESSER, 1 );
+        }
+
+        if ( dh()->talent.vengeance.charred_flesh->ok() )
+        {
+          auto duration_extension        = dh()->talent.vengeance.charred_flesh->effectN( 1 ).time_value();
+          demon_hunter_td_t* target_data = td( s->target );
+          if ( target_data->dots.fiery_brand->is_ticking() )
+          {
+            target_data->dots.fiery_brand->adjust_duration( duration_extension );
+          }
+          if ( target_data->dots.sigil_of_flame->is_ticking() )
+          {
+            target_data->dots.sigil_of_flame->adjust_duration( duration_extension );
+          }
+        }
+
+        if ( s->result == RESULT_CRIT && dh()->talent.vengeance.volatile_flameblood->ok() &&
+             dh()->cooldown.volatile_flameblood_icd->up() )
+        {
+          dh()->resource_gain( RESOURCE_FURY, dh()->talent.vengeance.volatile_flameblood->effectN( 1 ).base_value(),
+                               dh()->talent.vengeance.volatile_flameblood->effectN( 1 ).m_delta(),
+                               dh()->gain.volatile_flameblood );
+          dh()->cooldown.volatile_flameblood_icd->start(
+              dh()->talent.vengeance.volatile_flameblood->internal_cooldown() );
+        }
+      }
+    }
+
+    result_amount_type amount_type( const action_state_t*, bool ) const override
+    {
+      return initial ? result_amount_type::DMG_DIRECT : result_amount_type::DMG_OVER_TIME;
+    }
+  };
+
+  void_immolation_t( util::string_view n, demon_hunter_t* p )
+    : demon_hunter_spell_t( n, p, p->set_bonuses.void_immolation_buff )
+  {
+    background = dual = true;
+
+    energize_amount = data().effectN( 3 ).base_value();
+
+    execute_action = p->get_background_action<void_immolation_damage_t>( "void_immolation_initial",
+                                                                         p->set_bonuses.void_immolation_damage, true );
+    add_child( execute_action );
+
+    if ( !p->active.void_immolation_tick )
+    {
+      p->active.void_immolation_tick = p->get_background_action<void_immolation_damage_t>(
+          "void_immolation_tick", data().effectN( 1 ).trigger(), false );
+      add_child( p->active.void_immolation_tick );
+    }
+  }
+
+  void execute() override
+  {
+    dh()->buff.void_immolation->trigger();
+
+    demon_hunter_spell_t::execute();
+  }
+};
 
 struct immolation_aura_state_t : public action_state_t
 {
@@ -4823,6 +5020,12 @@ struct immolation_aura_t : public demon_hunter_spell_t
       add_child( p->active.ragefire );
     }
 
+    if ( p->sets->has_set_bonus( DEMON_HUNTER_VENGEANCE, MID3, B4 ) && !p->active.void_immolation )
+    {
+      p->active.void_immolation = p->get_background_action<void_immolation_t>( "void_immolation" );
+      add_child( p->active.void_immolation );
+    }
+
     // Add damage modifiers in immolation_aura_damage_t, not here.
   }
 
@@ -4841,6 +5044,13 @@ struct immolation_aura_t : public demon_hunter_spell_t
     if ( action_list->name_str == "precombat" )
     {
       internal_cooldown->reset( false );
+    }
+
+    if ( dh()->set_bonuses.mid3_vengeance_4pc->ok() )
+    {
+      make_event<delayed_execute_event_t>(
+          *sim, dh(), dh()->active.void_immolation, dh(),
+          timespan_t::from_seconds( dh()->set_bonuses.mid3_vengeance_4pc->effectN( 1 ).base_value() ) );
     }
   }
 
@@ -4965,7 +5175,7 @@ struct metamorphosis_t : public mass_acceleration_trigger_t<demon_hunter_spell_t
 
           if ( sim->dbc->wowv() >= wowv_t( 12, 1, 5 ) )
           {
-            dh()->cooldown.soul_immolation->reset( false );
+            dh()->cooldown.soul_immolation->reset( false, -1 );
           }
           else
           {
@@ -5337,6 +5547,18 @@ struct spirit_bomb_t : public demon_hunter_spell_t
       background = dual   = true;
       aoe                 = -1;
       reduced_aoe_targets = p->talent.vengeance.spirit_bomb->effectN( 3 ).base_value();
+    }
+
+    void execute() override
+    {
+      base_t::execute();
+
+      if ( dh()->set_bonuses.mid3_vengeance_2pc->ok() )
+      {
+        make_event<delayed_execute_event_t>(
+            *sim, dh(), dh()->active.void_explosion, target,
+            timespan_t::from_seconds( dh()->set_bonuses.mid3_vengeance_2pc->effectN( 1 ).base_value() ) );
+      }
     }
 
     void impact( action_state_t* s ) override
@@ -5816,10 +6038,25 @@ struct devour_t : public consume_base_t
 
 struct consume_t : public consume_base_t
 {
+  struct star_remnant_t : demon_hunter_spell_t
+  {
+    star_remnant_t( util::string_view n, demon_hunter_t* p )
+      : demon_hunter_spell_t( n, p, p->set_bonuses.star_remnant_damage )
+    {
+    }
+  };
+
+  star_remnant_t* star_remnant;
   consume_t( demon_hunter_t* p, util::string_view o ) : consume_base_t( "consume", p, p->spec.consume, o )
   {
     execute_energize_action =
         p->get_background_action<demon_hunter_energize_t>( "consume_energize", p->spec.consume_energize );
+
+    if ( p->set_bonuses.star_remnant_damage->ok() )
+    {
+      star_remnant = p->get_background_action<star_remnant_t>( "star_remnant" );
+      add_child( star_remnant );
+    }
   }
 
   void init_finished() override
@@ -5827,6 +6064,17 @@ struct consume_t : public consume_base_t
     consume_base_t::init_finished();
 
     soul_fragment_generation_proc = dh()->proc.soul_fragment_from_consume;
+  }
+
+  void execute() override
+  {
+    consume_base_t::execute();
+
+    if ( dh()->buff.star_remnant->up() && star_remnant )
+    {
+      dh()->buff.star_remnant->decrement();
+      star_remnant->execute_on_target( target );
+    }
   }
 
   bool action_ready() override
@@ -5874,7 +6122,7 @@ struct voidblade_base_t : public voidrush_trigger_t<hungering_slash_trigger_t<de
 
   bool action_ready() override
   {
-    if ( dh()->buff.hungering_slash->check() )
+    if ( dh()->buff.hungering_slash->check() || dh()->buff.reapers_toll->check() )
     {
       return false;
     }
@@ -5948,10 +6196,83 @@ struct soul_immolation_heal_t : public demon_hunter_heal_t
                                                                               p->spec.soul_immolation_energize );
   }
 
+  void advance_precombat_dot( dot_t* d )
+  {
+    timespan_t elapsed         = gcd();
+    bool after_soul_immolation = false;
+
+    for ( action_t* action : player->precombat_action_list )
+    {
+      if ( action == this )
+      {
+        after_soul_immolation = true;
+        continue;
+      }
+
+      if ( !after_soul_immolation )
+        continue;
+
+      elapsed += action->execute_time();
+
+      if ( action->harmful )
+        break;
+    }
+
+    // If the elapsed time exceeds the duration of Soul Immolation, revert to prior behavior. This *shouldn't* happen in
+    // any reasonable APL but just in case.
+    if ( elapsed >= d->duration() )
+      return;
+
+    const timespan_t first_tick       = d->time_to_next_full_tick();
+    const timespan_t tick_interval    = d->current_action->tick_time( d->state );
+    const timespan_t original_remains = d->remains();
+
+    timespan_t next_tick = first_tick;
+
+    while ( next_tick <= elapsed && next_tick < original_remains )
+    {
+      ++d->current_tick;
+      d->tick();
+
+      if ( !d->is_ticking() )
+        return;
+
+      next_tick += tick_interval;
+    }
+
+    dh()->cooldown.soul_immolation->adjust( -elapsed, false );
+
+    d->adjust_duration( -elapsed );
+
+    if ( d->is_ticking() && d->tick_event )
+    {
+      forced_tick_time = next_tick - elapsed;
+      d->reschedule_tick();
+      forced_tick_time = 0_ms;
+    }
+  }
+
+  // For pulling the first post-pull tick earlier when elapsed isn't a whole number of periods. reschedule_tick() can
+  // move a tick earlier, but it takes the new interval from tick_time(), and the dot's own tick_time member is private.
+  // The override is the only way I found to pass it a custom interval.
+  timespan_t forced_tick_time = 0_ms;
+  timespan_t tick_time( const action_state_t* s ) const override
+  {
+    return forced_tick_time > 0_ms ? forced_tick_time : demon_hunter_heal_t::tick_time( s );
+  }
+
+  dot_t* get_dot( player_t* ) override
+  {
+    return demon_hunter_heal_t::get_dot( dh() );
+  }
+
   void execute() override
   {
     target = dh();
     demon_hunter_heal_t::execute();
+
+    if ( is_precombat )
+      advance_precombat_dot( get_dot( dh() ) );
   }
 
   void impact( action_state_t* s ) override
@@ -6243,21 +6564,19 @@ struct eradicate_t
 
     auto damage = dh()->buff.metamorphosis->up() ? damage_action_meta : damage_action;
 
-    // TOCHECK: This delay is a guess based on averages in logs as there is no spelldata
-    make_event( *dh()->sim, 220_ms, [ this, fragments_consumed, damage ] {
-      damage->set_target( target );
-      action_state_t* damage_state = damage->get_state();
-      damage_state->target         = target;
-      damage->snapshot_state( damage_state, result_amount_type::DMG_DIRECT );
+    damage->set_target( target );
+    action_state_t* damage_state = damage->get_state();
+    damage_state->target         = target;
+    damage->snapshot_state( damage_state, result_amount_type::DMG_DIRECT );
 
-      if ( dh()->talent.devourer.soulshaper->ok() )
-      {
-        damage_state->da_multiplier *=
-            1.0 + fragments_consumed * dh()->talent.devourer.soulshaper->effectN( 1 ).percent();
-      }
+    if ( dh()->talent.devourer.soulshaper->ok() )
+    {
+      damage_state->da_multiplier *=
+          1.0 + fragments_consumed * dh()->talent.devourer.soulshaper->effectN( 1 ).percent();
+    }
 
-      damage->schedule_execute( damage_state );
-    } );
+    damage->schedule_execute( damage_state );
+
     dh()->buff.moment_of_craving->expire();
 
     dh()->buff.eradicate->expire();
@@ -6567,6 +6886,11 @@ struct collapsing_star_t : public demon_hunter_spell_t
     {
       dh()->cooldown.the_hunt->reset( false );
     }
+
+    if ( dh()->sets->has_set_bonus( DEMON_HUNTER_DEVOURER, MID3, B4 ) )
+    {
+      dh()->buff.star_remnant->trigger();
+    }
   }
 
   bool action_ready() override
@@ -6757,18 +7081,7 @@ struct hungering_slash_base_t : public demon_hunter_spell_t
   {
     demon_hunter_spell_t::execute();
 
-    dh()->buff.hungering_slash->expire();
     dh()->buff.voidstep->trigger();
-  }
-
-  bool action_ready() override
-  {
-    if ( !dh()->buff.hungering_slash->check() )
-    {
-      return false;
-    }
-
-    return demon_hunter_spell_t::action_ready();
   }
 };
 
@@ -6788,11 +7101,18 @@ struct reapers_toll_t : public voidsurge_trigger_t<voidsurge_ability::REAPERS_TO
 
   bool action_ready() override
   {
-    if ( !dh()->buff.metamorphosis->check() )
+    if ( !dh()->buff.reapers_toll->check() )
     {
       return false;
     }
     return base_t::action_ready();
+  }
+
+  void execute() override
+  {
+    dh()->buff.reapers_toll->expire();
+
+    base_t::execute();
   }
 };
 
@@ -6813,11 +7133,18 @@ struct hungering_slash_t : public hungering_slash_base_t
 
   bool action_ready() override
   {
-    if ( dh()->talent.scarred.demonsurge->ok() && dh()->buff.metamorphosis->check() )
+    if ( !dh()->buff.hungering_slash->check() )
     {
       return false;
     }
     return hungering_slash_base_t::action_ready();
+  }
+
+  void execute() override
+  {
+    dh()->buff.hungering_slash->expire();
+
+    base_t::execute();
   }
 };
 
@@ -6847,6 +7174,16 @@ struct rolling_torment_energize_t : demon_hunter_energize_t
 
     // 2026-04-29 -- Celestial Echoes is additive, not multiplicative.
     return e * stacks + dh()->talent.annihilator.celestial_echoes->effectN( 2 ).base_value();
+  }
+};
+
+struct void_explosion_t : public demon_hunter_spell_t
+{
+  void_explosion_t( util::string_view n, demon_hunter_t* p )
+    : demon_hunter_spell_t( n, p, p->set_bonuses.void_explosion )
+  {
+    background = dual = true;
+    aoe               = -1;
   }
 };
 
@@ -9194,6 +9531,12 @@ struct metamorphosis_buff_t : public demon_hunter_buff_t<buff_t>
 
   void start( int stacks, double value, timespan_t duration ) override
   {
+    if ( dh()->buff.hungering_slash->check() && dh()->talent.scarred.demonsurge->ok() )
+    {
+      dh()->buff.hungering_slash->expire();
+      dh()->buff.reapers_toll->trigger();
+    }
+
     demon_hunter_buff_t::start( stacks, value, duration );
 
     if ( dh()->specialization() == DEMON_HUNTER_VENGEANCE )
@@ -9433,6 +9776,23 @@ struct impending_apocalypse_buff_t : public demon_hunter_buff_t<buff_t>
     }
 
     base_t::increment( stacks, value, duration );
+  }
+};
+
+struct void_immolation_buff_t : public demon_hunter_buff_t<buff_t>
+{
+  void_immolation_buff_t( demon_hunter_t* p ) : base_t( *p, "void_immolation", p->set_bonuses.void_immolation_buff )
+  {
+    set_cooldown( timespan_t::zero() );
+    set_partial_tick( true );
+    set_quiet( true );
+    set_default_value_from_effect( 6, 0.01 ); // spell data has it as 4 but it should be 0.04
+
+    if ( p->sets->has_set_bonus( DEMON_HUNTER_VENGEANCE, MID3, B4 ) )
+    {
+      set_tick_callback(
+          [ p ]( buff_t*, int, timespan_t ) { p->active.void_immolation_tick->execute_on_target( p->target ); } );
+    }
   }
 };
 
@@ -10257,9 +10617,12 @@ void demon_hunter_t::create_buffs()
   buff.demonsurge        = make_buff( this, "demonsurge", hero_spec.demonsurge_stacking_buff );
   buff.voidsurge         = make_buff( this, "voidsurge", hero_spec.voidsurge_stacking_buff );
   buff.volatile_instinct = make_buff( this, "volatile_instinct", hero_spec.volatile_instinct );
+  buff.reapers_toll      = make_buff( this, "reapers_toll", hero_spec.reapers_toll_buff );
 
   // Set Bonus Items ========================================================
-  buff.soulburst = make_buff( this, "soulburst", set_bonuses.soulburst_buff );
+  buff.soulburst       = make_buff( this, "soulburst", set_bonuses.soulburst_buff );
+  buff.star_remnant    = make_buff( this, "star_remnant", set_bonuses.star_remnant_buff );
+  buff.void_immolation = make_buff<void_immolation_buff_t>( this );
 }
 
 // demon_hunter_t::create_expression ========================================
@@ -11262,7 +11625,6 @@ void demon_hunter_t::init_spells()
   spec.cycle_of_hatred_buff                      = talent_spell_lookup( talent.havoc.cycle_of_hatred, 1214887 );
   spec.furious_throws_damage                     = talent_spell_lookup( talent.havoc.furious_throws, 393035 );
   spec.collective_anguish                        = talent_spell_lookup( talent.havoc.collective_anguish, 393831 );
-  spec.collective_anguish_damage                 = spec.collective_anguish->effectN( 1 ).trigger();
   spec.essence_break_proc_damage                 = talent_spell_lookup( talent.havoc.essence_break, 1245759 );
   spec.empowered_eye_beam_buff                   = talent_spell_lookup( talent.havoc.eternal_hunt_1, 1271144 );
   spec.empowered_eye_beam_damage                 = talent_spell_lookup( talent.havoc.eternal_hunt_1, 1287949 );
@@ -11395,6 +11757,7 @@ void demon_hunter_t::init_spells()
                                 1259431 );
   hero_spec.pierce_the_veil = spec_talent_spell_lookup( DEMON_HUNTER_DEVOURER, talent.scarred.demonsurge, 1245483 );
   hero_spec.reapers_toll    = spec_talent_spell_lookup( DEMON_HUNTER_DEVOURER, talent.scarred.demonsurge, 1245470 );
+  hero_spec.reapers_toll_buff = spec_talent_spell_lookup( DEMON_HUNTER_DEVOURER, talent.scarred.demonsurge, 1245523 );
   hero_spec.volatile_instinct =
       spec_talent_spell_lookup( DEMON_HUNTER_DEVOURER, talent.scarred.volatile_instinct, 1272462 );
   hero_spec.demonsurge_meta_trigger =
@@ -11430,6 +11793,8 @@ void demon_hunter_t::init_spells()
   set_bonuses.mid1_vengeance_4pc = sets->set( DEMON_HUNTER_VENGEANCE, MID1, B4 );
   set_bonuses.mid2_vengeance_2pc = sets->set( DEMON_HUNTER_VENGEANCE, MID2, B2 );
   set_bonuses.mid2_vengeance_4pc = sets->set( DEMON_HUNTER_VENGEANCE, MID2, B4 );
+  set_bonuses.mid3_vengeance_2pc = sets->set( DEMON_HUNTER_VENGEANCE, MID3, B2 );
+  set_bonuses.mid3_vengeance_4pc = sets->set( DEMON_HUNTER_VENGEANCE, MID3, B4 );
 
   // Set Bonus Auxilliary ===================================================
   set_bonuses.stars_fury = conditional_spell_lookup( sets->has_set_bonus( DEMON_HUNTER_DEVOURER, MID1, B4 ),
@@ -11438,7 +11803,16 @@ void demon_hunter_t::init_spells()
       conditional_spell_lookup( sets->has_set_bonus( DEMON_HUNTER_DEVOURER, MID2, B2 ), 1297433 );
   set_bonuses.soulburst_damage =
       conditional_spell_lookup( sets->has_set_bonus( DEMON_HUNTER_DEVOURER, MID2, B2 ), 1297432 );
-  set_bonuses.explosion_of_the_soul = conditional_spell_lookup( set_bonuses.mid1_vengeance_4pc->ok(), 1276488 );
+  set_bonuses.star_remnant_buff =
+      conditional_spell_lookup( sets->has_set_bonus( DEMON_HUNTER_DEVOURER, MID3, B4 ), 1334252 );
+  set_bonuses.star_remnant_damage =
+      conditional_spell_lookup( sets->has_set_bonus( DEMON_HUNTER_DEVOURER, MID3, B4 ), 1334276 );
+  set_bonuses.void_beam   = conditional_spell_lookup( sets->has_set_bonus( DEMON_HUNTER_HAVOC, MID3, B4 ), 1333085 );
+  set_bonuses.void_strike = conditional_spell_lookup( sets->has_set_bonus( DEMON_HUNTER_HAVOC, MID3, B4 ), 1334336 );
+  set_bonuses.explosion_of_the_soul  = conditional_spell_lookup( set_bonuses.mid1_vengeance_4pc->ok(), 1276488 );
+  set_bonuses.void_explosion         = conditional_spell_lookup( set_bonuses.mid3_vengeance_2pc->ok(), 1334011 );
+  set_bonuses.void_immolation_buff   = conditional_spell_lookup( set_bonuses.mid3_vengeance_4pc->ok(), 1334151 );
+  set_bonuses.void_immolation_damage = conditional_spell_lookup( set_bonuses.mid3_vengeance_4pc->ok(), 1334154 );
 
   // Wounded Quarry (442808) is affected by Demon Hide.
   register_passive_affect_list( talent.havoc.demon_hide,
@@ -11558,6 +11932,13 @@ void demon_hunter_t::init_spells()
   {
     active.collective_anguish = get_background_action<collective_anguish_t>( "collective_anguish" );
   }
+  if ( sets->has_set_bonus( DEMON_HUNTER_HAVOC, MID3, B4 ) )
+  {
+    active.void_beam   = get_background_action<void_beam_t>( "void_beam" );
+    active.void_strike = get_background_action<void_strike_t>( "void_strike" );
+
+    active.void_beam->add_child( active.void_strike );
+  }
 
   if ( talent.vengeance.retaliation->ok() )
   {
@@ -11566,6 +11947,10 @@ void demon_hunter_t::init_spells()
   if ( talent.vengeance.frailty->ok() )
   {
     active.frailty_heal = get_background_action<frailty_heal_t>( "frailty" );
+  }
+  if ( sets->has_set_bonus( DEMON_HUNTER_VENGEANCE, MID3, B2 ) )
+  {
+    active.void_explosion = get_background_action<void_explosion_t>( "void_explosion" );
   }
 
   if ( talent.aldrachi_reaver.fury_of_the_aldrachi->ok() )
@@ -12536,7 +12921,7 @@ void demon_hunter_t::fury_state_t::drain()
   if ( dh()->resources.current[ RESOURCE_FURY ] <= 0.0 )
   {
     bool cannot_end_meta = ( dh()->channeling && dh()->channeling->id == dh()->talent.devourer.void_ray->id() ) ||
-                           ( dh()->executing && dh()->executing->id == dh()->talent.devourer.collapsing_star->id() );
+                           ( dh()->executing && dh()->executing->id == dh()->spec.collapsing_star_spell->id() );
 
     if ( !cannot_end_meta )
     {
@@ -12771,6 +13156,7 @@ void demon_hunter_t::parse_player_effects()
   parse_effects( buff.pursuit_of_angryness, USE_CURRENT );
 
   // Set Bonuses
+  parse_effects( buff.void_immolation );
 }
 
 // demon_hunter_t::max_soul_fragments =============================================

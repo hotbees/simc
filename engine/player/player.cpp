@@ -10009,7 +10009,6 @@ struct wait_until_ready_t : public wait_fixed_t
 
 struct use_item_t : public action_t
 {
-  item_t* item;
   std::string use_name;
   action_t* action;
   buff_t* buff;
@@ -10019,7 +10018,6 @@ struct use_item_t : public action_t
 
   use_item_t( player_t* player, util::string_view options_str ) :
     action_t( ACTION_OTHER, "use_item", player ),
-    item( nullptr ),
     action( nullptr ),
     buff( nullptr ),
     cooldown_group( nullptr ),
@@ -13855,6 +13853,8 @@ void player_t::create_options()
                             midnight_opts.permafrost_essence_shield_proc_chance, 0.0, 1.0 ) );
   add_option(     opt_bool( "midnight.permafrost_essence_use_health_threshold",
                             midnight_opts.permafrost_essence_use_health_threshold ) );
+  add_option(    opt_float( "midnight.worldsong_emitter_uptime", 
+                            midnight_opts.worldsong_emitter_uptime, 0.0, 1.0 ) );
 }
 
 player_t* player_t::create( sim_t*, const player_description_t& )

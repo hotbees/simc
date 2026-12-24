@@ -1376,6 +1376,7 @@ struct evoker_t : public player_t
     propagate_const<buff_t*> obsidian_scales;
     propagate_const<buff_t*> scarlet_adaptation;
     propagate_const<buff_t*> tip_the_scales;
+    propagate_const<buff_t*> void_infusion;  // mid3_2pc 1323911 for aug, 1322020 for dev
 
     // Devastation
     propagate_const<buff_t*> blazing_shards;  // 4t30
@@ -1784,6 +1785,7 @@ struct evoker_t : public player_t
   // RPPMs
   struct rppms_t
   {
+    propagate_const<real_ppm_t*> void_infusion;
   } rppm;
 
   // Uptimes
@@ -1837,7 +1839,7 @@ struct evoker_t : public player_t
   role_e primary_role() const override;
   void init_gains() override;
   void init_procs() override;
-  // void init_rng() override;
+  void init_rng() override;
   // void init_uptimes() override;
   void init_items() override;
   void init_spells() override;
@@ -2012,7 +2014,7 @@ struct pet_spell_t : public pet_action_t<T_PET, spell_t>
 
   evoker_t* o()
   {
-    return debug_cast<evoker_t*>( ab::player->owner );
+    return debug_cast<evoker_t*>( p()->owner );
   }
 };
 
@@ -3933,6 +3935,11 @@ struct duplicate_t : evoker_pet_t
       // GCD is unhasted and lasts for the entire cast duration. Last Tested Feb 01 26
       gcd_type = gcd_haste_type::NONE;
       trigger_gcd = base_execute_time;
+
+      if ( p->evoker()->sets->has_set_bonus( EVOKER_AUGMENTATION, MID3, B2 ) )
+      {
+        base_multiplier *= 1.0 + p->evoker()->find_spell( 1323183 )->effectN( 1 ).percent();
+      }
     }
 
     double composite_da_multiplier( const action_state_t* s ) const override
@@ -3952,6 +3959,11 @@ struct duplicate_t : evoker_pet_t
     {
       pet_spell_t::execute();
       p()->schedule_ready( timespan_t::zero(), false );
+
+      if ( evoker()->sets->has_set_bonus( EVOKER_AUGMENTATION, MID3, B4 ) && evoker()->rppm.void_infusion->trigger() )
+      {
+        evoker()->buff.void_infusion->trigger();
+      }
     }
   };
 
@@ -3964,15 +3976,19 @@ struct duplicate_t : evoker_pet_t
       int max_afterimage_targets;
 
       fire_breath_damage_t( duplicate_t* p, std::string_view name )
-        : empowered_pet_release_t( p, name, p->evoker()->spec.fire_breath_damage ),
-          dot_dur_per_emp( 6_s )
+        : empowered_pet_release_t( p, name, p->evoker()->spec.fire_breath_damage ), dot_dur_per_emp( 6_s )
       {
         aoe                 = -1;  // TODO: actually a cone so we need to model it if possible
         reduced_aoe_targets = 5.0;
 
-        //dot_duration = 20_s;  // base * 10? or hardcoded to 20s?
-        //dot_duration += timespan_t::from_seconds( p->talent.blast_furnace->effectN( 1 ).base_value() );
+        // dot_duration = 20_s;  // base * 10? or hardcoded to 20s?
+        // dot_duration += timespan_t::from_seconds( p->talent.blast_furnace->effectN( 1 ).base_value() );
         dot_duration = 24_s;  // May not scale with blast furnace.
+
+        if ( p->evoker()->sets->has_set_bonus( EVOKER_AUGMENTATION, MID3, B2 ) )
+        {
+          base_multiplier *= 1.0 + p->evoker()->find_spell( 1323183 )->effectN( 1 ).percent();
+        }
       }
 
       timespan_t reduction_from_empower( const action_state_t* s ) const
@@ -4007,6 +4023,11 @@ struct duplicate_t : evoker_pet_t
       {
         empowered_pet_release_t::execute();
         p()->schedule_ready( timespan_t::zero(), false );
+
+        if ( evoker()->sets->has_set_bonus( EVOKER_AUGMENTATION, MID3, B4 ) && evoker()->rppm.void_infusion->trigger() )
+        {
+          evoker()->buff.void_infusion->trigger();
+        }
       }
     };
 
@@ -4048,12 +4069,22 @@ struct duplicate_t : evoker_pet_t
         : empowered_pet_release_t( p, name, p->evoker()->talent.duplicate_upheaval_spell )
       {
         aoe = -1;
+
+        if ( p->evoker()->sets->has_set_bonus( EVOKER_AUGMENTATION, MID3, B2 ) )
+        {
+          base_multiplier *= 1.0 + p->evoker()->find_spell( 1323183 )->effectN( 1 ).percent();
+        }
       }
 
       void execute() override
       {
         empowered_pet_release_t::execute();
         p()->schedule_ready( timespan_t::zero(), false );
+
+        if ( evoker()->sets->has_set_bonus( EVOKER_AUGMENTATION, MID3, B4 ) && evoker()->rppm.void_infusion->trigger() )
+        {
+          evoker()->buff.void_infusion->trigger();
+        }
       }
     };
 
@@ -5074,6 +5105,21 @@ public:
   }
 };
 
+
+struct voidinfused_living_flame_t : public evoker_spell_t
+{
+  voidinfused_living_flame_t( evoker_t* p, std::string_view name = "voidinfused_living_flame" )
+    : evoker_spell_t( name, p, p->find_spell( 1323043 ) )
+  {
+    may_crit = false;
+    background = true;
+
+    // Remove the main target
+    aoe      = data().max_targets() - 1;
+    target_filter_callback = secondary_targets_only();
+  }
+};
+
 struct chrono_flame_damage_t : public evoker_spell_t
 {
   double chrono_mult;
@@ -5124,10 +5170,22 @@ struct chrono_flame_damage_t : public evoker_spell_t
   }
 };
 
+// Empowered spell base templates
+struct living_flame_data_t
+{
+  bool void_infused;
+
+  friend void sc_format_to( const living_flame_data_t& data, fmt::format_context::iterator out )
+  {
+    fmt::format_to( out, "void_infused={}", data.void_infused );
+  }
+};
+
 template <class Base>
 struct living_flame_base_t : public Base
 {
   using base_t = living_flame_base_t<Base>;
+  using state_t = evoker_action_state_t<living_flame_data_t>;
 
   timespan_t prepull_timespent;
   bool st_only;
@@ -5139,6 +5197,28 @@ struct living_flame_base_t : public Base
 
     if ( !p->talent.ruby_embers.ok() )
       base_t::dot_duration = 0_ms;
+  }
+
+  void snapshot_state( action_state_t* s, result_amount_type rt ) override
+  {
+    Base::snapshot_state( s, rt );
+
+    cast_state( s )->void_infused = base_t::p()->buff.void_infusion->check() > 0;
+  }
+
+  action_state_t* new_state() override
+  {
+    return new state_t( this, base_t::target );
+  }
+
+  state_t* cast_state( action_state_t* s )
+  {
+    return static_cast<state_t*>( s );
+  }
+
+  const state_t* cast_state( const action_state_t* s ) const
+  {
+    return static_cast<const state_t*>( s );
   }
 
   int n_targets() const override
@@ -5182,15 +5262,29 @@ struct living_flame_base_t : public Base
 struct living_flame_damage_t : public living_flame_base_t<evoker_spell_t>
 {
   chrono_flame_damage_t* chrono_flame;
+  voidinfused_living_flame_t* voidinfused_flame;
   living_flame_damage_t( evoker_t* p, std::string_view name = "living_flame", bool afterimage = false )
-    : base_t( std::string( name ) + "_damage", p, p->spec.living_flame_damage, afterimage ), chrono_flame( nullptr )
+    : base_t( std::string( name ) + "_damage", p, p->spec.living_flame_damage, afterimage ),
+      chrono_flame( nullptr ),
+      voidinfused_flame( nullptr )
   {
     if ( p->talent.chronowarden.chrono_flame.enabled() )
     {
-      chrono_flame = p->get_secondary_action<chrono_flame_damage_t>( "chrono_flame", "_" + std::string( name ) );
+      auto cf_name    = "chrono_flame_" + std::string( name );
+      chrono_flame = p->get_secondary_action<chrono_flame_damage_t>( cf_name, cf_name );
       if ( name != "living_flame" )
       {
         add_child( chrono_flame );
+      }
+    }
+
+    if ( p->sets->has_set_bonus( EVOKER_DEVASTATION, MID3, B2 ) )
+    {
+      auto vif_name     = "voidinfused_" + std::string( name );
+      voidinfused_flame = p->get_secondary_action<voidinfused_living_flame_t>( vif_name, vif_name );
+      if ( name != "living_flame" )
+      {
+        add_child( voidinfused_flame );
       }
     }
   }
@@ -5209,6 +5303,8 @@ struct living_flame_damage_t : public living_flame_base_t<evoker_spell_t>
     auto da = base_t::composite_da_multiplier( s );
 
     da *= 1.0 + p()->buff.iridescence_red->check_value();
+
+    da *= 1.0 + p()->buff.void_infusion->check_value();
 
     // Afterimage
     if ( !st_only )
@@ -5236,6 +5332,13 @@ struct living_flame_damage_t : public living_flame_base_t<evoker_spell_t>
     {
       chrono_flame->execute_on_target( state->target );
     }
+        
+    if ( voidinfused_flame && cast_state( state )->void_infused )
+    {
+      auto amount = state->result_amount * p()->sets->set( EVOKER_DEVASTATION, MID3, B2 )->effectN( 2 ).percent();
+      voidinfused_flame->execute_on_target( state->target, amount );
+    }
+
 
     if ( p()->talent.flameshaper.titanic_precision.ok() && state->result == RESULT_CRIT &&
          rng().roll( p()->talent.ruby_essence_burst->effectN( 1 ).percent() ) )
@@ -5324,6 +5427,11 @@ struct fire_breath_t : public empowered_charge_spell_t
     void execute() override
     {
       base_t::execute();
+
+      if ( p()->sets->has_set_bonus( EVOKER_DEVASTATION, MID3, B2 ) )
+      {
+        p()->buff.void_infusion->trigger();
+      }
 
       if ( p()->talent.leaping_flames.ok() )
       {
@@ -5596,6 +5704,11 @@ struct eternity_surge_t : public empowered_charge_spell_t
   {
     base_t::execute();
 
+    if ( p()->sets->has_set_bonus( EVOKER_DEVASTATION, MID3, B2 ) )
+    {
+      p()->buff.void_infusion->trigger();
+    }
+
     if ( p()->talent.azure_sweep.enabled() )
     {
       p()->buff.azure_sweep->trigger();
@@ -5664,12 +5777,52 @@ struct azure_strike_t : public azure_strike_base_t
 
   bool action_ready() override
   {
-    if ( p()->buff.azure_sweep->check() )
+    if ( p()->buff.azure_sweep->check() || p()->buff.void_infusion->check() && p()->specialization() == EVOKER_AUGMENTATION )
       return false;
 
     return azure_strike_base_t::action_ready();
   }
 };
+
+struct void_strike_t : public azure_strike_base_t
+{
+  timespan_t duplicate_extension;
+  void_strike_t( evoker_t* p, std::string_view options_str )
+    : azure_strike_base_t( "void_strike", p,
+                           p->sets->has_set_bonus( EVOKER_AUGMENTATION, MID3, B4 )
+                               ? p->find_class_spell( "Azure Strike" )
+                               : spell_data_t::not_found(),
+                           options_str ),
+      duplicate_extension( p->sets->set( EVOKER_AUGMENTATION, MID3, B4 )->effectN( 2 ).time_value() )
+  {
+    aoe = as<int>( data().effectN( 1 ).base_value() );
+    base_multiplier *= 1.0 + p->sets->set( EVOKER_AUGMENTATION, MID3, B4 )->effectN( 1 ).percent();
+  }
+
+  bool action_ready() override
+  {
+    if ( !p()->buff.void_infusion->check() )
+      return false;
+
+    return azure_strike_base_t::action_ready();
+  }
+
+  void execute() override
+  {
+    azure_strike_base_t::execute();
+
+    if ( p()->sets->has_set_bonus( EVOKER_AUGMENTATION, MID3, B4 ) )
+    {
+      for ( auto& pet : p()->pets.duplicate_pet.active_pets() )
+      {
+        pet->adjust_duration( duplicate_extension );
+      }
+    }
+
+    p()->buff.void_infusion->decrement();
+  }
+};
+
 
 struct azure_sweep_t : public azure_strike_base_t
 {
@@ -6880,6 +7033,11 @@ struct living_flame_t : public evoker_spell_t
       add_child( p->get_secondary_action<chrono_flame_damage_t>( "chrono_flame_living_flame" ) );
     }
 
+    if ( p->sets->has_set_bonus( EVOKER_DEVASTATION, MID3, B2 ) )
+    {
+      add_child( p->get_secondary_action<voidinfused_living_flame_t>( "voidinfused_living_flame", "voidinfused_living_flame" ) );
+    }
+
     // TODO: implement option to cast heal instead
     heal = p->get_secondary_action<living_flame_heal_t>( "living_flame_heal" );
 
@@ -7036,6 +7194,27 @@ struct living_flame_t : public evoker_spell_t
     {
       debug_cast<living_flame_damage_t*>( damage )->prepull_timespent = timespan_t::zero();
       debug_cast<living_flame_heal_t*>( heal )->prepull_timespent     = timespan_t::zero();
+    }
+
+    if ( p()->sets->has_set_bonus( EVOKER_DEVASTATION, MID3, B2 ) && p()->buff.void_infusion->check() )
+    {
+      p()->buff.void_infusion->decrement();
+
+      if ( p()->sets->has_set_bonus( EVOKER_DEVASTATION, MID3, B4 ) )
+      {
+        if ( p()->buff.rising_fury->check() )
+        {
+          if ( p()->buff.dragonrage->check() )
+          {
+            p()->buff.rising_fury->bump( 1, p()->buff.rising_fury->current_value );
+          }
+          else
+          {
+            timespan_t duration = p()->sets->set( EVOKER_DEVASTATION, MID3, B4 )->effectN( 1 ).time_value();
+            p()->buff.rising_fury->extend_duration( duration );
+          }
+        }
+      }
     }
   }
 };
@@ -9981,6 +10160,12 @@ void evoker_t::init_gains()
   gain.energizing_flame     = get_gain( "Energizing Flame" );
 }
 
+void evoker_t::init_rng()
+{
+  player_t::init_rng();
+  rppm.void_infusion = get_rppm( "Void Infusion", sets->set( EVOKER_AUGMENTATION, MID3, B4 ) );
+}
+
 void evoker_t::init_procs()
 {
   player_t::init_procs();
@@ -10517,6 +10702,22 @@ void evoker_t::create_buffs()
       break;
   }
 
+  {
+    auto make_mid3_buffs =
+        dbc->wowv() >= wowv_t( 12, 2, 0 ) &&
+        ( sets->has_set_bonus( EVOKER_DEVASTATION, MID3, B2 ) || sets->has_set_bonus( EVOKER_AUGMENTATION, MID3, B4 ) );
+
+    auto mid3_spell_id = specialization() == EVOKER_DEVASTATION ? 1322020 : 1323911;
+
+    buff.void_infusion = MBF( make_mid3_buffs, this, "void_infusion", find_spell( mid3_spell_id ) );
+
+    if ( make_mid3_buffs && specialization() == EVOKER_DEVASTATION )
+    {
+      buff.void_infusion->set_default_value( sets->set( EVOKER_DEVASTATION, MID3, B2 )->effectN( 1 ).percent() );
+    }
+  }
+  
+
   buff.essence_burst_titanic_wrath_disintegrate =
       MBF( talent.titanic_wrath.ok(), this, "essence_burst_titanic_wrath_disintegrate", find_spell( 397870 ) )
           ->set_quiet( true );
@@ -10574,6 +10775,8 @@ void evoker_t::create_buffs()
   buff.rising_fury = MBF( talent.rising_fury_1.ok(), this, "rising_fury", talent.rising_fury_buff )
                          ->set_duration( 0_s )
                          ->set_constant_behavior( buff_constant_behavior::NEVER_CONSTANT )
+                         ->set_refresh_behavior( buff_refresh_behavior::DURATION )
+                         ->set_tick_behavior( buff_tick_behavior::REFRESH )
                          ->set_pct_buff_type( STAT_PCT_BUFF_HASTE )
                          ->set_default_value_from_effect( 1 );
 
@@ -10626,7 +10829,8 @@ void evoker_t::create_buffs()
           if ( talent.rising_fury_3.enabled() )
           {
             buff.unbound_flame->trigger();
-            buff.rising_fury->expire( buff.rising_fury->stack() * talent.rising_fury_3->effectN( 1 ).time_value() );
+            buff.rising_fury->refresh( buff.rising_fury->stack(), buff.rising_fury->current_value,
+                                       buff.rising_fury->stack() * talent.rising_fury_3->effectN( 1 ).time_value() );
             buff.rising_fury->set_freeze_stacks( true );
           }
           else
@@ -11056,6 +11260,8 @@ action_t* evoker_t::create_action( std::string_view name, std::string_view optio
 
   if ( name == "azure_strike" )
     return new azure_strike_t( this, options_str );
+  if ( name == "void_strike" )
+    return new void_strike_t( this, options_str );
   if ( name == "azure_sweep" )
     return new azure_sweep_t( this, options_str );
   if ( name == "deep_breath" )

@@ -2255,7 +2255,9 @@ public:
   {
     BASE::impact( s );
 
-    if ( proc_pct && berserk_buff->check() && icd->up() && BASE::rng().roll( proc_pct ) )
+    // Claw Rampage gets one roll per attack, on the first target.
+    if ( s->chain_target == 0 && proc_pct &&
+        berserk_buff->check() && icd->up() && BASE::rng().roll( proc_pct ) )
     {
       ravage_buff->trigger();
       icd->start();
@@ -2327,8 +2329,13 @@ public:
   {
     BASE::impact( s );
 
-    if ( BASE::rng().roll( gore_chance() ) )
-      BASE::p()->buff.gore->trigger( this );
+     if ( BASE::rng().roll( gore_chance() ) )
+     {
+        BASE::p()->buff.gore->trigger( this );
+
+        if ( BASE::p()->cooldown.mangle )
+          BASE::p()->cooldown.mangle->reset( true );
+     }
   }
 };
 
@@ -5172,7 +5179,7 @@ public:
     if ( !s->result_amount )
       return;
 
-    p_->buff.ursocs_fury->trigger( 1, s->result_amount * ( 1.0 + mul ) );
+    p_->buff.ursocs_fury->trigger( 1, s->result_amount * mul );
     p_->buff.ursocs_fury->current_value =
       std::min( p_->buff.ursocs_fury->current_value, GUARDIAN_SHIELD_CAP_HP_PCT * p_->max_health() );
   }
@@ -5386,6 +5393,16 @@ struct lunar_beam_t final : public druid_spell_t
       aoe = as<int>( p->talent.lunar_beam->effectN( 3 ).base_value() );
 
       execute_action = p->get_secondary_action<lunar_beam_heal_t>( "lunar_beam_heal", f );
+    }
+
+    void execute() override
+    {
+      // A capped pulse can select any enemy in the target list, including the DoT target.
+      auto& targets = target_list();
+      if ( targets.size() > as<size_t>( aoe ) )
+        rng().shuffle( targets.begin(), targets.end() );
+
+      base_t::execute();
     }
   };
 
@@ -5664,7 +5681,7 @@ struct maul_base_t : public trigger_vicious_brambles_t<
 
   virtual double rage_modifier() const
   {
-    return kb_max_excess_rage ? kb_excess_rage / kb_max_excess_rage : 0.0;
+    return kb_max_excess_rage ? kb_excess_rage_mul * ( kb_excess_rage / kb_max_excess_rage ) : 0.0;
   }
 
   void execute() override
@@ -5694,6 +5711,7 @@ struct maul_base_t : public trigger_vicious_brambles_t<
 
       consume_rage_memory_of_ysera( kb_excess_rage );
       consume_rage_after_the_wildfire( kb_excess_rage );
+      consume_rage_lunar_wrath( kb_excess_rage );
       consume_rage_ursocs_guidance( kb_excess_rage );
     }
   }
@@ -7870,6 +7888,8 @@ struct moonfire_t final : public druid_spell_t
 
   DRUID_ABILITY( moonfire_t, druid_spell_t, "moonfire", p->spec.moonfire )
   {
+    reset_melee_swing = p->specialization() != DRUID_GUARDIAN;
+
     damage = p->get_secondary_action<moonfire_damage_t>( name_str + "_dmg", f );
     replace_stats( this, damage );
 
@@ -7889,7 +7909,9 @@ struct moonfire_t final : public druid_spell_t
     else if ( p->talent.moon_guardian.ok() && has_flag( flag_e::GALACTIC ) )
     {
       energize_type = action_energize::ON_CAST;
-      energize_resource = find_effect( p->find_spell( 430581 ), E_ENERGIZE ).resource_gain_type();
+      const auto* moon_guardian = p->find_spell( 430581 );
+      energize_resource = find_effect( moon_guardian, E_ENERGIZE ).resource_gain_type();
+      m_data = p->get_modified_spell( moon_guardian );
       gain = p->get_gain( "Moon Guardian" );
     }
     else
@@ -10762,13 +10784,19 @@ void druid_t::init_spells()
   register_passive_effect_mask( talent.circle_of_the_heavens, circle_mask );
   register_passive_effect_mask( talent.circle_of_the_wild, circle_mask );
 
+  if ( specialization() == DRUID_FERAL )
+    register_passive_effect_mask( talent.exacerbating_wounds, effect_mask_t( true ).disable( 3 ) );
+
   register_passive_effect_mask( talent.patient_custodian, specialization() == DRUID_FERAL
     ? effect_mask_t( false ).enable( 1, 2 ) : effect_mask_t( false ).enable( 3, 4 ) );
   register_passive_effect_mask( talent.strike_for_the_heart, specialization() == DRUID_FERAL
     ? effect_mask_t( false ).enable( 1, 2, 3 ) : effect_mask_t( false ).enable( 4, 5 ) );
 
   if ( specialization() == DRUID_GUARDIAN )
+  {
     register_passive_effect_mask( talent.tear_down_the_mighty, effect_mask_t( false ).enable( 1 ) );
+    register_passive_effect_mask( talent.exacerbating_wounds, effect_mask_t( true ).disable( 2 ) );
+  }
 
   if ( specialization() == DRUID_RESTORATION )
     deregister_passive_spell( talent.spirit_of_the_thicket );
@@ -12803,7 +12831,10 @@ void druid_t::init_special_effects()
               break;    // continue
         }
 
-        if ( !p()->get_target_data( s->target )->dots.moonfire->is_ticking() )
+        const auto has_moonfire = range::any_of( s->target->dot_list, []( const dot_t* dot ) {
+          return dot->name_str == "moonfire" && dot->is_ticking();
+        } );
+        if ( !has_moonfire )
           return;
 
         druid_cb_t::trigger( data, t, s, pt );
@@ -12928,7 +12959,27 @@ void druid_t::init_special_effects()
                ( data->id() == talent.raze->id() || s->action->aoe == 0 || s->action->aoe == 1 );
       } );
 
-    new dbc_proc_callback_t( this, *driver );
+    struct twin_claw_cb_t final : public druid_cb_t
+    {
+      using druid_cb_t::druid_cb_t;
+
+      void trigger( const proc_data_t& data, player_t* t, action_state_t* s, proc_trigger_type_e type ) override
+      {
+        if ( s && s->chain_target > 0 && data->id() == p()->talent.raze->id() )
+        {
+          // The execute proc receives Raze's last AoE hit. Snapshot the cast target for Twin Claw.
+          auto proc_state = s->action->get_state( s );
+          proc_state->target = s->action->target;
+          druid_cb_t::trigger( data, proc_state->target, proc_state, type );
+          action_state_t::release( proc_state );
+          return;
+        }
+
+        druid_cb_t::trigger( data, t, s, type );
+      }
+    };
+
+    new twin_claw_cb_t( this, *driver );
   }
 
   // NOTE: this must come after all dbc_proc_callback creation in order to properly initialize them all
