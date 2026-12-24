@@ -59,9 +59,14 @@ struct nn_policy_data_t
   std::vector<nn_input_t> inputs;
   std::vector<std::string> actions;  // unparsed APL action lines, one per output
   std::vector<nn_layer_t> layers;
+  std::string file_name;    // policy file name without its directory
+  std::string source_text;  // exact bytes of the policy file, kept for reporting
 
   std::size_t input_size()  const { return inputs.size(); }
   std::size_t output_size() const { return actions.size(); }
 };
 
 nn_policy_data_t read_nn_policy( const std::string& path );
+
+// Lowercase hexadecimal SHA-256 digest.
+std::string sha256_hex( const std::string& data );

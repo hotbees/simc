@@ -11,12 +11,14 @@
 #include "report/highchart.hpp"
 #include "data/report_data.inc"
 #include "interfaces/sc_js.hpp"
+#include "player/nn_policy.hpp"
 #include "util/git_info.hpp"
 #include "sim/scale_factor_control.hpp"
 #include "sim/profileset.hpp"
 #include "fmt/chrono.h"
 
 #include <iostream>
+#include <set>
 
 namespace
 {  // UNNAMED NAMESPACE ==========================================
@@ -31,6 +33,67 @@ void print_text_array( report::sc_html_stream& os, const Range& range )
   {
     os << v;
   }
+}
+
+std::string base64_encode( const std::string& data )
+{
+  static constexpr std::string_view chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::string out;
+  out.reserve( ( data.size() + 2 ) / 3 * 4 );
+  for ( std::size_t i = 0; i < data.size(); i += 3 )
+  {
+    uint32_t v = 0;
+    for ( std::size_t j = 0; j < 3; ++j )
+      v = v << 8 | ( i + j < data.size() ? static_cast<unsigned char>( data[ i + j ] ) : 0 );
+    out += chars[ v >> 18 ];
+    out += chars[ v >> 12 & 63 ];
+    out += i + 1 < data.size() ? chars[ v >> 6 & 63 ] : '=';
+    out += i + 2 < data.size() ? chars[ v & 63 ] : '=';
+  }
+  return out;
+}
+
+// print_html_policy_files ==================================================
+
+// Embeds each distinct policy file once, however many actors use it. Base64 preserves the exact bytes, so that a
+// downloaded file matches the hash shown in the actor's policy section.
+void print_html_policy_files( report::sc_html_stream& os, const sim_t& sim )
+{
+  if ( !sim.report_policy )
+    return;
+
+  std::set<std::string> written;
+  for ( const player_t* p : sim.players_by_name )
+  {
+    if ( !p->parsed_policy )
+      continue;
+
+    const std::string& text = p->parsed_policy->source_text;
+    const std::string hash  = sha256_hex( text );
+    if ( written.insert( hash ).second )
+      os << "<script type=\"application/octet-stream\" id=\"policy-" << hash << "\">" << base64_encode( text )
+         << "</script>\n";
+  }
+
+  if ( written.empty() )
+    return;
+
+  os << R"(<script type="text/javascript">
+function downloadPolicy(source) {
+  var bytes = atob(document.getElementById(source.dataset.policy).textContent);
+  var data = new Uint8Array(bytes.length);
+  for (var i = 0; i < bytes.length; i++) data[i] = bytes.charCodeAt(i);
+  var link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([data], {type: 'application/octet-stream'}));
+  link.download = source.dataset.name;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(function() { URL.revokeObjectURL(link.href); }, 1000);
+  return false;
+}
+</script>
+)";
 }
 
 // print_html_contents ======================================================
@@ -1270,6 +1333,8 @@ void print_html_( report::sc_html_stream& os, sim_t& sim )
       }
     }
   }
+
+  print_html_policy_files( os, sim );
 
   print_html_help_boxes( os, sim );
 

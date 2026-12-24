@@ -3989,6 +3989,7 @@ void sim_t::create_options()
   add_option( opt_bool( "report_pets_separately", report_pets_separately ) );
   add_option( opt_bool( "report_targets", report_targets ) );
   add_option( opt_bool( "report_details", report_details ) );
+  add_option( opt_bool( "report_policy", report_policy ) );
   add_option( opt_func( "report_merged_stats", parse_report_merged_stats) );
   add_option( opt_bool( "full_damage_sources_chart", full_damage_sources_chart ) );
   add_option( opt_bool( "report_all_variables", report_all_variables ) );

@@ -8,6 +8,7 @@
 #include "dbc/temporary_enchant.hpp"
 #include "dbc/trait_data.hpp"
 #include "player/consumable.hpp"
+#include "player/nn_policy.hpp"
 #include "player/scaling_metric_data.hpp"
 #include "player/set_bonus.hpp"
 #include "player/unique_gear_shadowlands.hpp"
@@ -1438,6 +1439,76 @@ void print_html_gear( report::sc_html_stream& os, const player_t& p )
      << "</div>\n";
 }
 
+// print_html_policy ========================================================
+
+void print_html_policy( report::sc_html_stream& os, const player_t& p )
+{
+  if ( !p.parsed_policy )
+    return;
+
+  const nn_policy_data_t& policy = *p.parsed_policy;
+  const std::string file_name    = util::encode_html( policy.file_name );
+  const std::string hash         = sha256_hex( policy.source_text );
+
+  std::string network = util::to_string( policy.input_size() );
+  for ( const nn_layer_t& layer : policy.layers )
+  {
+    const char* activation = layer.activation == nn_activation_e::RELU   ? "relu"
+                             : layer.activation == nn_activation_e::TANH ? "tanh"
+                                                                         : "linear";
+    network += fmt::format( " &#8594; {} {}", layer.n_out, activation );
+  }
+
+  os << "<div class=\"player-section policy\">\n"
+     << "<h3 class=\"toggle\">PPO Policy</h3>\n"
+     << "<div class=\"toggle-content hide\">\n";
+
+  std::string download;
+  if ( p.sim->report_policy )
+  {
+    std::string attribute = file_name;
+    util::replace_all( attribute, "\"", "&quot;" );
+    download = fmt::format( " - <a href=\"#\" onclick=\"return downloadPolicy(this)\" data-policy=\"policy-{}\" "
+                            "data-name=\"{}\">Download ({:.0f} KB)</a>",
+                            hash, attribute, std::ceil( policy.source_text.size() / 1024.0 ) );
+  }
+
+  os << "<table class=\"sc\">\n";
+  os.format( "<tr><th class=\"left\">File</th><td class=\"left\">{}{}</td></tr>\n", file_name, download );
+  os.format( "<tr><th class=\"left\">SHA-256</th><td class=\"left\">{}</td></tr>\n", hash );
+  os.format( "<tr><th class=\"left\">Network</th><td class=\"left\">{}</td></tr>\n", network );
+  // Mirrors player_t::select_policy_action()
+  os.format( "<tr><th class=\"left\">Action selection</th><td class=\"left\">{}</td></tr>\n",
+             p.trajectory && !p.force_argmax ? "sampled from the legal actions" : "highest scoring legal action" );
+  os << "</table>\n";
+
+  if ( !p.sim->report_policy )
+    os << "<p>The policy file is not included in this report. Use report_policy=1 to embed it.</p>\n";
+
+  os << "<h3 class=\"toggle\">Outputs</h3>\n"
+     << "<div class=\"toggle-content hide\">\n"
+     << "<table class=\"sc even\">\n"
+     << "<thead><tr><th class=\"right\">#</th><th class=\"left\">Action</th></tr></thead>\n";
+  for ( size_t i = 0; i < policy.actions.size(); ++i )
+    os.format( "<tr><td class=\"right\">{}</td><td class=\"left\">{}</td></tr>\n", i,
+               util::encode_html( policy.actions[ i ] ) );
+  os << "</table>\n"
+     << "</div>\n";
+
+  // Normalization is left out: it describes the untrained first round, not the behavior of this policy.
+  os << "<h3 class=\"toggle\">Inputs</h3>\n"
+     << "<div class=\"toggle-content hide\">\n"
+     << "<table class=\"sc even\">\n"
+     << "<thead><tr><th class=\"right\">#</th><th class=\"left\">Expression</th></tr></thead>\n";
+  for ( size_t i = 0; i < policy.inputs.size(); ++i )
+    os.format( "<tr><td class=\"right\">{}</td><td class=\"left\">{}</td></tr>\n", i,
+               util::encode_html( policy.inputs[ i ].expression ) );
+  os << "</table>\n"
+     << "</div>\n"
+     << "</div>\n"
+     << "</div>\n";
+}
+
 // print_html_profile =======================================================
 
 void print_html_profile( report::sc_html_stream& os, const player_t& p,
@@ -1451,8 +1522,12 @@ void print_html_profile( report::sc_html_stream& os, const player_t& p,
 
     os << "<div class=\"player-section profile\">\n"
        << "<h3 class=\"toggle\">Profile</h3>\n"
-       << "<div class=\"toggle-content hide\">\n"
-       << "<div class=\"subsection force-wrap\">\n"
+       << "<div class=\"toggle-content hide\">\n";
+
+    if ( p.parsed_policy )
+      os << "<p>Note: this profile requires the policy file listed in the PPO Policy section above.</p>\n";
+
+    os << "<div class=\"subsection force-wrap\">\n"
        << "<p>" << profile_str << "</p>\n"
        << "</div>\n"
        << "</div>\n"
@@ -2482,6 +2557,10 @@ void print_html_player_action_priority_list( report::sc_html_stream& os, const p
   os << "<div class=\"player-section action-priority-list\">\n"
      << "<h3 class=\"toggle\">Action Priority List</h3>\n"
      << "<div class=\"toggle-content hide\">\n";
+
+  if ( p.parsed_policy )
+    os << "<p>This actor is controlled by a neural network policy. The default list shows the network's outputs in "
+          "file order, not in order of priority. See the PPO Policy section.</p>\n";
 
   action_priority_list_t* alist = nullptr;
 
@@ -4984,6 +5063,8 @@ void print_html_player_( report::sc_html_stream& os, const player_t& p )
   print_html_gear( os, p );
 
   print_html_talents( os, p );
+
+  print_html_policy( os, p );
 
   print_html_profile( os, p, p.report_information );
 

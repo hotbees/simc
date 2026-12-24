@@ -737,6 +737,9 @@ bool parse_policy( sim_t* sim, std::string_view, std::string_view value )
   // TODO: This is currently performed by each thread, which is not necessary. The files
   // are relatively small so it's not a big issue, but there's no reason to duplicate work.
   sim->active_player->parsed_policy = std::make_unique<nn_policy_data_t>( read_nn_policy( std::string( value ) ) );
+  // Only the main sim writes reports; don't keep a copy of the file per worker thread.
+  if ( sim->parent )
+    std::string().swap( sim->active_player->parsed_policy->source_text );
   return true;
 }
 
@@ -13136,8 +13139,18 @@ std::string player_t::create_profile( save_e stype )
   {
     if ( !action_list_str.empty() || use_default_action_list || use_blizzard_action_list )
     {
+      if ( parsed_policy )
+      {
+        // Only the file name is written, so that shared reports don't expose local directories.
+        profile_str += term + "# This actor is controlled by a neural network policy. The default action list below holds the" + term;
+        profile_str += "# network's outputs in file order. It is not a priority list, and does not reproduce these" + term;
+        profile_str += "# results without the policy file." + term;
+        profile_str += "policy=" + parsed_policy->file_name + term;
+        if ( force_argmax )
+          profile_str += "force_argmax=1" + term;
+      }
       // If we created a default action list, add comments
-      if ( no_action_list_provided && !use_blizzard_action_list )
+      else if ( no_action_list_provided && !use_blizzard_action_list )
         profile_str += action_list_information;
 
       auto apls = sorted_action_priority_lists( this );

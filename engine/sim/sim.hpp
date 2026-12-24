@@ -553,6 +553,7 @@ struct sim_t : private sc_thread_t
   int report_pets_separately;
   int report_targets;
   int report_details;
+  bool report_policy = false;  // embed neural network policy files in the HTML report
   std::string report_merged_stats;
   bool full_damage_sources_chart;
   bool report_all_variables;
