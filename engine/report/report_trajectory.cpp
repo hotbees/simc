@@ -1,3 +1,6 @@
+#include <chrono>
+#include <cstdlib>
+#include <cstdio>
 #include "player/nn_policy.hpp"
 #include "player/nn_trajectory.hpp"
 #include "sim/sim.hpp"
@@ -143,7 +146,13 @@ void print_trajectories( sim_t& s )
     if ( p->parsed_policy && p->trajectory )
     {
       assert( !p->trajectory_out.empty() );
+      
+      const auto start = std::chrono::steady_clock::now();
       write_nn_trajectory( p->trajectory_out, *p->trajectory, *p->parsed_policy );
+      if ( std::getenv( "SIMC_BENCH_TIMING" ) )
+        std::fprintf(stderr, "trajectory_write_s=%.9f\n",
+                     std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count());
+
     }
   }
 }
