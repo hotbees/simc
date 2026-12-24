@@ -6261,6 +6261,11 @@ struct soul_immolation_heal_t : public demon_hunter_heal_t
     return forced_tick_time > 0_ms ? forced_tick_time : demon_hunter_heal_t::tick_time( s );
   }
 
+  dot_t* get_dot( player_t* ) override
+  {
+    return demon_hunter_heal_t::get_dot( dh() );
+  }
+
   void execute() override
   {
     target = dh();
