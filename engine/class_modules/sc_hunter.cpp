@@ -365,6 +365,7 @@ struct hunter_td_t: public actor_target_data_t
     buff_t* spotters_mark;
     buff_t* spotters_mark_rapid_fire;
     buff_t* sentinels_mark;
+    buff_t* blood_fletching;
   } debuffs;
 
   struct dots_t
@@ -375,6 +376,7 @@ struct hunter_td_t: public actor_target_data_t
     dot_t* laceration;
 
     dot_t* wildfire_bomb;
+    dot_t* twilight_rot;
 
     dot_t* sanctified_armaments;
 
@@ -443,6 +445,22 @@ public:
 
     spell_data_ptr_t mid_s2_sv_2pc;
     spell_data_ptr_t mid_s2_sv_4pc;
+
+    // Midnight Season 3
+    spell_data_ptr_t mid_s3_bm_2pc;
+    spell_data_ptr_t mid_s3_bm_4pc;
+    spell_data_ptr_t mid_s3_bm_void_claws;
+    spell_data_ptr_t mid_s3_bm_void_nova;
+
+    spell_data_ptr_t mid_s3_mm_2pc;
+    spell_data_ptr_t mid_s3_mm_4pc;
+    spell_data_ptr_t mid_s3_mm_void_shot;
+    spell_data_ptr_t mid_s3_mm_shadow_hunter;
+
+    spell_data_ptr_t mid_s3_sv_2pc;
+    spell_data_ptr_t mid_s3_sv_4pc;
+    spell_data_ptr_t mid_s3_sv_twilight_rot;
+    spell_data_ptr_t mid_s3_sv_twilight_nova;
   } tier_set;
 
   struct buffs_t
@@ -455,6 +473,7 @@ public:
     buff_t* precise_shots;
     buff_t* trick_shots;
     buff_t* lock_and_load;
+    buff_t* shadow_hunter;
     buff_t* trueshot;
     buff_t* unstable_trigger;
     buff_t* bullseye;
@@ -471,6 +490,7 @@ public:
     buff_t* summon_hati;
     buff_t* natures_ally_3;
     buff_t* bloody_frenzy;
+    buff_t* void_claws;
 
     // Survival Tree
     buff_t* tip_of_the_spear;
@@ -578,6 +598,8 @@ public:
     real_ppm_t* corpsecaller;
 
     real_ppm_t* let_fly;
+
+    real_ppm_t* void_claws;
   } rppm;
 
   struct accumulated_rngs_t
@@ -791,7 +813,9 @@ public:
     spell_data_ptr_t windrunner_quiver;
     spell_data_ptr_t accuracy_by_volume;
     spell_data_ptr_t salvo;
-    spell_data_ptr_t unload;
+    spell_data_ptr_t blood_fletching;
+    spell_data_ptr_t blood_fletching_damage;
+    spell_data_ptr_t blood_fletching_debuff;
 
     spell_data_ptr_t take_aim_1;
     spell_data_ptr_t take_aim_2;
@@ -1032,6 +1056,9 @@ public:
 
     action_t* let_fly = nullptr;
     action_t* cobra_cleave = nullptr;
+    action_t* void_shot = nullptr;
+    action_t* twilight_rot = nullptr;
+    action_t* twilight_nova = nullptr;
   } actions;
 
   cdwaste::player_data_t cd_waste;
@@ -2146,6 +2173,7 @@ struct hunter_main_pet_base_t : public stable_pet_t
     action_t* bestial_wrath = nullptr;
     action_t* bloodshed = nullptr;
     action_t* wild_thrash = nullptr;
+    action_t* void_nova = nullptr;
   } actions;
 
   struct buffs_t
@@ -2732,6 +2760,21 @@ public:
 // Hunter Pet Attacks
 // ==========================================================================
 
+// Void Nova (Beast Mastery MID3 2pc) ========================================
+
+struct void_nova_t final : hunter_pet_action_t<hunter_main_pet_base_t, spell_t>
+{
+  using ab = hunter_pet_action_t<hunter_main_pet_base_t, spell_t>;
+
+  void_nova_t( hunter_main_pet_base_t* p )
+    : ab( "void_nova", p, p->o()->tier_set.mid_s3_bm_void_nova )
+  {
+    background = dual = true;
+    aoe = data().max_targets();
+    radius = data().effectN( 2 ).radius();
+  }
+};
+
 // Kill Command ============================================================
 
 struct kill_command_bm_t: public hunter_pet_attack_t<hunter_main_pet_base_t>
@@ -2749,6 +2792,10 @@ struct kill_command_bm_t: public hunter_pet_attack_t<hunter_main_pet_base_t>
   void impact( action_state_t* s ) override
   {
     hunter_pet_attack_t::impact( s );
+
+    if ( o()->tier_set.mid_s3_bm_2pc.ok() && o()->buffs.void_claws->up() &&
+         s->action->result_is_hit( s->result ) )
+      p()->actions.void_nova->execute_on_target( s->target );
 
     if ( o() -> talents.kill_cleave.ok() && s -> action -> result_is_hit( s -> result ) &&
       s -> action -> sim -> active_enemies > 1 && p() -> hunter_pet_t::buffs.beast_cleave -> up() )
@@ -2768,7 +2815,7 @@ struct kill_command_bm_t: public hunter_pet_attack_t<hunter_main_pet_base_t>
 
     // TODO 16/2/25: Alpha Predator and Pack Mentality are being combined additively before being applied.
     // 2026-01-18:   Still present.
-    double bonus = o()->talents.alpha_predator->effectN( 2 ).percent();
+    double bonus = o()->talents.alpha_predator->effectN( 4 ).percent();
 
     if ( o()->buffs.howl_of_the_pack_leader_wyvern->check()
       || o()->buffs.howl_of_the_pack_leader_boar->check()
@@ -2781,6 +2828,9 @@ struct kill_command_bm_t: public hunter_pet_attack_t<hunter_main_pet_base_t>
 
     if ( o()->buffs.natures_ally_3->check() )
       da *= 1 + o()->talents.natures_ally_3_buff->effectN( 1 ).percent();
+
+    if ( o()->tier_set.mid_s3_bm_2pc.ok() && o()->buffs.void_claws->up() )
+      da *= 1 + o()->tier_set.mid_s3_bm_void_claws->effectN( 1 ).percent();
 
     return da;
   }
@@ -2802,6 +2852,15 @@ struct kill_command_sv_t : public hunter_pet_attack_t<hunter_main_pet_t>
 {
   kill_command_sv_t( hunter_main_pet_t* p ) : hunter_pet_attack_t( "kill_command", p, p->o()->talents.kill_command_sv_pet ) {}
 
+  void impact( action_state_t* s ) override
+  {
+    hunter_pet_attack_t::impact( s );
+
+    if ( o()->tier_set.mid_s3_sv_4pc.ok() && s->action->result_is_hit( s->result ) &&
+         o()->get_target_data( s->target )->dots.twilight_rot->is_ticking() )
+      o()->actions.twilight_nova->execute_on_target( s->target );
+  }
+
   double composite_da_multiplier( const action_state_t* s ) const override
   {
     double da = hunter_pet_attack_t::composite_da_multiplier( s );
@@ -2810,7 +2869,7 @@ struct kill_command_sv_t : public hunter_pet_attack_t<hunter_main_pet_t>
       || o()->buffs.howl_of_the_pack_leader_boar->check()
       || o()->buffs.howl_of_the_pack_leader_bear->check() )
     {
-      da *= o()->talents.pack_mentality->effectN( 1 ).percent();
+      da *= 1 + o()->talents.pack_mentality->effectN( 1 ).percent();
     }
 
     return da;
@@ -3176,6 +3235,27 @@ struct kill_command_wildspeaker_t: public hunter_pet_attack_t<dire_critter_t>
     background = dual = proc = true;
   }
 
+  double composite_da_multiplier( const action_state_t* s ) const override
+  {
+    double da = hunter_pet_attack_t::composite_da_multiplier( s );
+
+    double bonus = o()->talents.alpha_predator->effectN( 4 ).percent();
+
+    if ( o()->buffs.howl_of_the_pack_leader_wyvern->check()
+      || o()->buffs.howl_of_the_pack_leader_boar->check()
+      || o()->buffs.howl_of_the_pack_leader_bear->check() )
+    {
+      bonus += o()->talents.pack_mentality->effectN( 1 ).percent();
+    }
+
+    da *= 1 + bonus;
+
+    if ( o()->buffs.natures_ally_3->check() )
+      da *= 1 + o()->talents.natures_ally_3_buff->effectN( 1 ).percent();
+
+    return da;
+  }
+
   void impact( action_state_t* s ) override
   {
     hunter_pet_attack_t::impact( s );
@@ -3347,6 +3427,9 @@ void hunter_main_pet_base_t::init_spells()
     actions.kill_command  = new actions::kill_command_bm_t( this, o()->talents.kill_command_bm_pet );
     actions.bestial_wrath = new actions::bestial_wrath_t( this );
     actions.wild_thrash   = new actions::wild_thrash_t( this, o()->talents.wild_thrash_pet );
+
+    if ( o()->tier_set.mid_s3_bm_2pc.ok() )
+      actions.void_nova = new actions::void_nova_t( this );
     
     if ( o() -> talents.kill_cleave.ok() )
       actions.kill_cleave = new actions::kill_cleave_t( this );
@@ -3660,7 +3743,8 @@ void hunter_t::trigger_eagles_mark( player_t* target, bool sentinel, bool force 
 
     procs.eagles_mark->occur();
 
-    cooldowns.aimed_shot->adjust( -talents.moons_blessing->effectN( 2 ).time_value() );
+    // 2026-10-22: Moon's Blessing reduces the cooldown of Aimed Shot by 2 sec per Sentinel's Mark instead of 1 sec.
+    cooldowns.aimed_shot->adjust( -talents.moons_blessing->effectN( 2 ).time_value() * ( bugs ? 2 : 1 ) );
     cooldowns.wildfire_bomb->adjust( -talents.moons_blessing->effectN( 3 ).time_value() );
 
     return;
@@ -3704,7 +3788,8 @@ void hunter_t::trigger_eagles_mark( player_t* target, bool sentinel, bool force 
 
     procs.eagles_mark->occur();
 
-    cooldowns.aimed_shot->adjust( -talents.moons_blessing->effectN( 2 ).time_value() );
+    // 2026-10-22: Moon's Blessing reduces the cooldown of Aimed Shot by 2 sec per Sentinel's Mark instead of 1 sec.
+    cooldowns.aimed_shot->adjust( -talents.moons_blessing->effectN( 2 ).time_value() * ( bugs ? 2 : 1 ) );
     cooldowns.wildfire_bomb->adjust( -talents.moons_blessing->effectN( 3 ).time_value() );
   }
 }
@@ -3804,7 +3889,8 @@ bool hunter_t::consume_howl_of_the_pack_leader( player_t* target )
 
   if ( up )
   {
-    cooldowns.barbed_shot->adjust( -talents.pack_mentality->effectN( 2 ).time_value() * up );
+    // 2026-10-22: Pack Mentality reduces the cooldown of Barbed Shot by the Wildfire Bomb value (6 sec per Beast) instead of its own (4 sec).
+    cooldowns.barbed_shot->adjust( -talents.pack_mentality->effectN( bugs ? 3 : 2 ).time_value() * up );
     cooldowns.wildfire_bomb->adjust( -talents.pack_mentality->effectN( 3 ).time_value() * up );
 
     if ( buffs.stampede_incoming->check() )
@@ -4637,8 +4723,7 @@ struct black_arrow_base_t : public kill_shot_base_t
 
   bool target_ready( player_t* candidate_target ) override
   {
-    /* Black Arrow has different target ready conditionals than regular Kill Shot, so we don't call Kill Shot base.
-       Deathblow check moved to black_arrow_t for Unload. */
+    /* Black Arrow has different target ready conditionals than regular Kill Shot, so we don't call Kill Shot base. */
     return hunter_ranged_attack_t::target_ready( candidate_target ) &&
            ( candidate_target->health_percentage() <= lower_health_threshold_pct ||
              candidate_target->health_percentage() >= upper_health_threshold_pct );
@@ -5065,6 +5150,28 @@ struct cobra_cleave_t final : hunter_ranged_attack_t
   }
 };
 
+// Survival Season 3 damage effects ==========================================
+
+struct twilight_rot_t final : hunter_ranged_attack_t
+{
+  twilight_rot_t( hunter_t* p )
+    : hunter_ranged_attack_t( "twilight_rot", p, p->tier_set.mid_s3_sv_twilight_rot )
+  {
+    background = dual = true;
+  }
+};
+
+struct twilight_nova_t final : hunter_ranged_attack_t
+{
+  twilight_nova_t( hunter_t* p )
+    : hunter_ranged_attack_t( "twilight_nova", p, p->tier_set.mid_s3_sv_twilight_nova )
+  {
+    background = dual = true;
+    aoe = data().max_targets();
+    radius = data().effectN( 2 ).radius();
+  }
+};
+
 // Barbed Shot ===============================================================
 
 struct barbed_shot_base_t : public hunter_ranged_attack_t
@@ -5148,6 +5255,18 @@ struct barbed_shot_t : public barbed_shot_base_t
         p()->trigger_deathblow();
     }
   }
+
+  void impact( action_state_t* s ) override
+  {
+    barbed_shot_base_t::impact( s );
+
+    if ( p()->tier_set.mid_s3_bm_2pc.ok() && s->action->result_is_hit( s->result ) &&
+         p()->rppm.void_claws->trigger() )
+    {
+      p()->buffs.void_claws->trigger();
+      p()->cooldowns.kill_command->reset( true );
+    }
+  }
 };
 
 // Laceration (Beast Mastery Talent) ==============================================
@@ -5173,6 +5292,16 @@ struct laceration_t : public residual_bleed_base_t
 struct master_marksman_t : public residual_bleed_base_t
 {
   master_marksman_t( hunter_t* p ) : residual_bleed_base_t( "master_marksman", p, p->talents.master_marksman_bleed ) {}
+};
+
+struct blood_fletching_damage_t : public hunter_ranged_attack_t
+{
+  blood_fletching_damage_t( hunter_t* p ) : hunter_ranged_attack_t( "blood_fletching", p, p->talents.blood_fletching_damage )
+  {
+    background = dual = true;
+    // Bleed damage ignores armor, but the spell is modeled as direct School Damage rather than Periodic Damage, so it does not pick up ignores_armor from the spell data.
+    ignores_armor = true;
+  }
 };
 
 // Multi-Shot =================================================================
@@ -5288,10 +5417,12 @@ struct aimed_shot_base_t : public hunter_ranged_attack_t
   struct state_data_t
   {
     bool expires_marks = false;
+    bool replaced_by_void_shot = false;
 
     friend void sc_format_to( const state_data_t& data, fmt::format_context::iterator out )
     {
-      fmt::format_to( out, "expires_marks={}", data.expires_marks );
+      fmt::format_to( out, "expires_marks={}, replaced_by_void_shot={}", data.expires_marks,
+                      data.replaced_by_void_shot );
     }
   };
   using state_t = hunter_action_state_t<state_data_t>;
@@ -5340,6 +5471,11 @@ struct aimed_shot_base_t : public hunter_ranged_attack_t
   {
     double c = hunter_ranged_attack_t::composite_target_crit_chance( target );
 
+    // 2026-10-14: Arcane Talons causes the Spotters Mark debuff to also increase the crit chance of Aimed Shots until it is consumed by a Rapid Fire.
+    // The regular spotters mark is also affected by Arcane Talons, but since it gets replaced by Sentinels Mark which is not affected by this bug we don't implement it.
+    if ( p()->bugs && p()->talents.arcane_talons.ok() && td( target )->debuffs.spotters_mark_rapid_fire->check() )
+      c += p()->talents.arcane_talons->effectN( 2 ).percent();
+
     return c;
   }
 
@@ -5387,9 +5523,23 @@ struct aimed_shot_base_t : public hunter_ranged_attack_t
 
   void impact( action_state_t* s ) override
   {
+    if ( debug_cast<state_t*>( s )->replaced_by_void_shot )
+      return;
+
     hunter_ranged_attack_t::impact( s );
 
     hunter_td_t* target_data = td( s->target );
+
+    if ( p()->talents.blood_fletching.ok() && s->result == RESULT_CRIT )
+    {
+      // The bleed is only proc'd by damage dealt after the debuff is applied, so the Aimed Shot crit that 
+      // applies it does not trigger it. The dbc proc callback resolves once impact has fully executed, 
+      //so applying the debuff on a delay puts the potential proc after the applying Aimed Shot crit has resolved.
+      make_event( sim, 1_ms, [ this, t = s->target ]() {
+        if ( !t->is_sleeping() )
+          td( t )->debuffs.blood_fletching->trigger();
+      } );
+    }
 
     if ( target_data->debuffs.spotters_mark->check() || target_data->debuffs.sentinels_mark->check() )
     {
@@ -5400,6 +5550,28 @@ struct aimed_shot_base_t : public hunter_ranged_attack_t
         p()->trigger_lunar_storm( s->target );
       }
     }
+  }
+};
+
+// Void Shot (Marksmanship MID3 2pc) =========================================
+
+struct void_shot_t final : public aimed_shot_base_t
+{
+  void_shot_t( hunter_t* p )
+    : aimed_shot_base_t( "void_shot", p, p->tier_set.mid_s3_mm_void_shot )
+  {
+    background = dual = true;
+    base_costs[ RESOURCE_FOCUS ] = 0;
+    cooldown->duration = 0_ms;
+    trigger_gcd = 0_ms;
+  }
+
+  void snapshot_internal( action_state_t* s, unsigned flags, result_amount_type rt ) override
+  {
+    aimed_shot_base_t::snapshot_internal( s, flags, rt );
+
+    debug_cast<state_t*>( s )->expires_marks = td( target )->debuffs.spotters_mark->check() ||
+                                               td( target )->debuffs.sentinels_mark->check();
   }
 };
 
@@ -5444,6 +5616,7 @@ struct aimed_shot_t : public aimed_shot_base_t
   } deathblow;
 
   aimed_shot_aspect_of_the_hydra_t* aspect_of_the_hydra = nullptr;
+  void_shot_t* void_shot = nullptr;
   player_t* hydra_target = nullptr;
   bool lock_and_loaded = false;
 
@@ -5456,6 +5629,12 @@ struct aimed_shot_t : public aimed_shot_base_t
     {
       aspect_of_the_hydra = p->get_background_action<aimed_shot_aspect_of_the_hydra_t>( "aimed_shot_aspect_of_the_hydra" );
       add_child( aspect_of_the_hydra );
+    }
+
+    if ( p->tier_set.mid_s3_mm_2pc.ok() )
+    {
+      void_shot = static_cast<void_shot_t*>( p->actions.void_shot );
+      add_child( void_shot );
     }
 
     if ( p->talents.surging_shots.ok() )
@@ -5477,6 +5656,8 @@ struct aimed_shot_t : public aimed_shot_base_t
     //       Note: Using action_t::target as the primary target.
     debug_cast<state_t*>( s )->expires_marks = td( target )->debuffs.spotters_mark->check() ||
                                                td( target )->debuffs.sentinels_mark->check();
+    debug_cast<state_t*>( s )->replaced_by_void_shot =
+      lock_and_loaded && p()->tier_set.mid_s3_mm_2pc.ok();
   }
 
   double cost() const override
@@ -5486,6 +5667,14 @@ struct aimed_shot_t : public aimed_shot_base_t
       return 0;
 
     return aimed_shot_base_t::cost();
+  }
+
+  double composite_da_multiplier( const action_state_t* s ) const override
+  {
+    if ( lock_and_loaded && p()->tier_set.mid_s3_mm_2pc.ok() )
+      return 0;
+
+    return aimed_shot_base_t::composite_da_multiplier( s );
   }
 
   double cost_pct_multiplier() const override
@@ -5520,9 +5709,39 @@ struct aimed_shot_t : public aimed_shot_base_t
 
   void execute() override
   {
+    const bool replaced_by_void_shot = lock_and_loaded && p()->tier_set.mid_s3_mm_2pc.ok();
+    action_t* previous_execute_action = execute_action;
+    const bool previous_callbacks = callbacks;
+    const bool previous_may_miss = may_miss;
+    const bool previous_may_crit = may_crit;
+
+    if ( replaced_by_void_shot )
+    {
+      // Keep Aimed Shot as the foreground action so its instant/free Lock and Load
+      // cast and cooldown are handled normally. Its zero-damage state dispatches
+      // the actual hit through the Void Shot background action instead.
+      execute_action = void_shot;
+      callbacks = false;
+      may_miss = false;
+      may_crit = false;
+    }
+
     hydra_target = p()->get_hydra_target( target );
 
     aimed_shot_base_t::execute();
+
+    if ( replaced_by_void_shot )
+    {
+      execute_action = previous_execute_action;
+      callbacks = previous_callbacks;
+      may_miss = previous_may_miss;
+      may_crit = previous_may_crit;
+
+      p()->buffs.shadow_hunter->trigger();
+
+      if ( p()->tier_set.mid_s3_mm_4pc.ok() )
+        p()->trigger_deathblow();
+    }
 
     if ( rng().roll( surging_shots.chance ) )
     {
@@ -5552,7 +5771,10 @@ struct aimed_shot_t : public aimed_shot_base_t
       
     if ( aspect_of_the_hydra && hydra_target )
     {
-      aspect_of_the_hydra->execute_on_target( hydra_target );
+      if ( replaced_by_void_shot )
+        void_shot->execute_on_target( hydra_target );
+      else
+        aspect_of_the_hydra->execute_on_target( hydra_target );
     }
 
     if ( p()->talents.pact_of_the_hollow.ok() )
@@ -5574,6 +5796,9 @@ struct aimed_shot_t : public aimed_shot_base_t
 
     if ( p() -> buffs.trueshot -> check() )
       m /= 1 + p() -> talents.trueshot -> effectN( 2 ).percent();
+
+    if ( p()->buffs.shadow_hunter->up() )
+      m /= 1 + p()->tier_set.mid_s3_mm_shadow_hunter->effectN( 1 ).percent();
 
     return m;
   }
@@ -5715,109 +5940,6 @@ struct rapid_fire_t: public hunter_ranged_attack_t
     }
   };
 
-  struct arcane_shot_unload_t : public attacks::arcane_shot_base_t
-  {
-    unsigned int sequence = 0;
-
-    arcane_shot_unload_t( util::string_view n, hunter_t* p ) : arcane_shot_base_t( n, p )
-    {
-      background = dual = true;
-      base_costs[ RESOURCE_FOCUS ] = 0;
-      base_dd_multiplier *= p->talents.unload->effectN( 1 ).percent();
-
-      // TODO can't guarantee action exists here, find a better solution
-      auto arcane_shot = p->find_action( "arcane_shot" );
-      if ( arcane_shot )
-        arcane_shot->add_child( this );
-    }
-
-    void impact( action_state_t* s ) override
-    {
-      arcane_shot_base_t::impact( s );
-
-      if ( debug_cast<state_t*>( s )->empowered_by_precise_shots )
-      {
-        // 2026-07-22: Only the second shot of Unload can trigger Eagle's Mark normally. Probably a scripting side effect 
-        //             of Rapid Fire casts being able to trigger Marks with Unload & No Scope talented.
-        if ( !p()->bugs || sequence == 2 )
-        {
-          p()->trigger_eagles_mark( s->target, p()->talents.sentinel.ok(), false );
-        }
-      }
-    }
-  };
-
-  struct kill_shot_unload_t : public attacks::kill_shot_base_t
-  {
-    unsigned int sequence = 0;
-
-    kill_shot_unload_t( util::string_view n, hunter_t* p ) : kill_shot_base_t( n, p, p->talents.kill_shot )
-    {
-      background = dual = true;
-      base_costs[ RESOURCE_FOCUS ] = 0;
-      base_dd_multiplier *= p->talents.unload->effectN( 1 ).percent();
-
-      // TODO can't guarantee action exists here, find a better solution
-      auto kill_shot = p->find_action( "kill_shot" );
-      if ( kill_shot )
-        kill_shot->add_child( this );
-    }
-
-    void impact( action_state_t* s ) override
-    {
-      kill_shot_base_t::impact( s );
-
-      if ( debug_cast<state_t*>( s )->empowered_by_precise_shots )
-      {
-        // 2026-07-22: Only the second shot of Unload can trigger Eagle's Mark normally. Probably a scripting side effect
-        //             of Unload's first shot being able to instantly trigger a Mark without Precise Shots.
-        if ( !p()->bugs || sequence == 2 )
-        {
-          p()->trigger_eagles_mark( s->target, p()->talents.sentinel.ok(), false );
-        }
-      }
-    }
-  };
-
-  struct black_arrow_unload_t : public attacks::black_arrow_base_t
-  {
-    unsigned int sequence = 0;
-
-    black_arrow_unload_t( util::string_view n, hunter_t* p ) : black_arrow_base_t( n, p, p->talents.black_arrow_spell )
-    {
-      background = dual = true;
-      base_costs[ RESOURCE_FOCUS ] = 0;
-      base_dd_multiplier *= p->talents.unload->effectN( 1 ).percent();
-
-      // TODO can't guarantee action exists here, find a better solution
-      auto black_arrow = p->find_action( "black_arrow" );
-      if ( black_arrow )
-        black_arrow->add_child( this );
-    }
-
-    void impact( action_state_t* s ) override
-    {
-      black_arrow_base_t::impact( s );
-
-      if ( debug_cast<state_t*>( s )->empowered_by_precise_shots )
-      {
-        // 2026-07-22: Only the second shot of Unload can trigger Eagle's Mark normally. Probably a scripting side effect 
-        //             of Unload's first shot being able to instantly trigger a Mark without Precise Shots.
-        if ( !p()->bugs || sequence == 2 )
-        {
-          p()->trigger_eagles_mark( s->target, p()->talents.sentinel.ok(), false );
-        }
-      }
-    }
-  };
-
-  struct
-  {
-    arcane_shot_unload_t* arcane_shot = nullptr;
-    kill_shot_unload_t* kill_shot     = nullptr;
-    black_arrow_unload_t* black_arrow = nullptr;
-  } unload;
-
   rapid_fire_tick_t* damage;
   rapid_fire_tick_aspect_of_the_hydra_t* aspect_of_the_hydra = nullptr;
   int base_num_ticks;
@@ -5847,44 +5969,6 @@ struct rapid_fire_t: public hunter_ranged_attack_t
       aspect_of_the_hydra = p->get_background_action<rapid_fire_tick_aspect_of_the_hydra_t>( "rapid_fire_tick_aspect_of_the_hydra" );
       add_child( aspect_of_the_hydra );
     }
-
-    if ( p->talents.unload.ok() )
-    {
-      unload.arcane_shot = p->get_background_action<arcane_shot_unload_t>( "arcane_shot_unload" );
-
-      if ( p->talents.black_arrow.ok() )
-      {
-        unload.black_arrow = p->get_background_action<black_arrow_unload_t>( "black_arrow_unload" );
-      }
-      // Unload only fires Kill Shots with Kill Shot talented
-      else if ( p->talents.kill_shot.ok() )
-      {
-        unload.kill_shot = p->get_background_action<kill_shot_unload_t>( "kill_shot_unload" );
-      }
-    }
-  }
-
-  void execute_unload( unsigned int sequence )
-  {
-    if ( !p()->talents.unload.ok() )
-      return;
-
-    if ( unload.black_arrow && unload.black_arrow->target_ready( target ) )
-    {
-      unload.black_arrow->sequence = sequence;
-      unload.black_arrow->execute_on_target( target );
-      return;
-    }
-
-    if ( unload.kill_shot && unload.kill_shot->target_ready( target ) )
-    {
-      unload.kill_shot->sequence = sequence;
-      unload.kill_shot->execute_on_target( target );
-      return;
-    }
-
-    unload.arcane_shot->sequence = sequence;
-    unload.arcane_shot->execute_on_target( target );
   }
 
   void init() override
@@ -5905,18 +5989,6 @@ struct rapid_fire_t: public hunter_ranged_attack_t
   {
     hydra_target = p()->get_hydra_target( target );
     marked_targets.clear();
-
-    /* 2026-08-22: With Unload talented, No Scope talented and Precise Shots active, Rapid Fire casts roll a Spotter's Mark trigger. 
-                   This seems to be scripted to allow Rapid Fire to benefit from Spotter's Mark: Rapid Fire debuffs that it triggers. 
-                   As a result, Unload's first shot cannot trigger Spotter's Mark. 
-                   A side effect of this is that with Unload and without No Scope, casting Rapid Fire with Precise Shots up will
-                   consume the Precise Shots but NOT roll for a Spotter's Mark trigger. */
-    if ( p()->bugs && p()->talents.unload.ok() && p()->talents.no_scope.ok() )
-    {
-      p()->trigger_eagles_mark( target, p()->talents.sentinel.ok() );
-    }
-
-    execute_unload( 1 );
 
     if ( p()->talents.no_scope.ok() )
     {
@@ -5960,9 +6032,6 @@ struct rapid_fire_t: public hunter_ranged_attack_t
 
     p()->consume_trick_shots();
     p()->buffs.focus_fire->expire();
-
-    // 2026-08-22: Delay this to allow Precise Shots spenders that clip Rapid Fire to steal the buff.
-    make_event( sim, 10_ms, [ this ]() { execute_unload( 2 ); } );
   }
 
   timespan_t composite_dot_duration( const action_state_t* s ) const override
@@ -5986,6 +6055,9 @@ struct rapid_fire_t: public hunter_ranged_attack_t
 
     if ( p() -> buffs.trueshot -> check() )
       m /= 1 + p() -> talents.trueshot -> effectN( 1 ).percent();
+
+    if ( p()->buffs.shadow_hunter->up() )
+      m /= 1 + p()->tier_set.mid_s3_mm_shadow_hunter->effectN( 2 ).percent();
 
     return m;
   }
@@ -6092,6 +6164,15 @@ struct explosive_shot_t final : public explosive_shot_base_t
     }
 
     return explosive_shot_base_t::ready();
+  }
+
+  void update_ready( timespan_t cd_duration = timespan_t::min() ) override
+  {
+    // Recasting under Unstable Trigger does not restart the cooldown.
+    if ( p()->buffs.unstable_trigger->check() )
+      return;
+
+    explosive_shot_base_t::update_ready( cd_duration );
   }
 
   double cost() const override
@@ -6279,7 +6360,8 @@ struct raptor_strike_base_t : public melee_focus_spender_t
   {
     melee_focus_spender_t::execute();
 
-    p()->buffs.mongoose_fury->trigger();
+    if ( p()->talents.mongoose_fury.ok() )
+      p()->buffs.mongoose_fury->trigger();
   }
 
   void impact( action_state_t* state ) override
@@ -6298,6 +6380,8 @@ struct raptor_strike_t : public raptor_strike_base_t
 {
   struct swipe_t final : raptor_strike_base_t
   {
+    int twilight_rot_spread_targets = 0;
+
     swipe_t( hunter_t* p ) : raptor_strike_base_t( "raptor_swipe", p, p->talents.raptor_swipe_spell )
     {
       aoe = -1;
@@ -6306,6 +6390,8 @@ struct raptor_strike_t : public raptor_strike_base_t
 
     void execute() override
     {
+      twilight_rot_spread_targets = 0;
+
       // Run before execute() as Tip is decremented in the base class
       if ( p()->talents.raptor_swipe_3.ok() && p()->buffs.tip_of_the_spear->check() )
         if ( auto pet = p()->pets.main )
@@ -6314,6 +6400,24 @@ struct raptor_strike_t : public raptor_strike_base_t
       raptor_strike_base_t::execute();
 
       p()->buffs.raptor_swipe->expire();
+    }
+
+    void impact( action_state_t* s ) override
+    {
+      raptor_strike_base_t::impact( s );
+
+      if ( p()->tier_set.mid_s3_sv_4pc.ok() && s->action->result_is_hit( s->result ) &&
+           td( s->target )->dots.twilight_rot->is_ticking() )
+        p()->actions.twilight_nova->execute_on_target( s->target );
+
+      if ( p()->tier_set.mid_s3_sv_4pc.ok() && s->chain_target > 0 &&
+           twilight_rot_spread_targets < as<int>( p()->tier_set.mid_s3_sv_4pc->effectN( 2 ).base_value() ) &&
+           !td( s->target )->dots.twilight_rot->is_ticking() &&
+           td( target )->dots.twilight_rot->is_ticking() && s->action->result_is_hit( s->result ) )
+      {
+        td( target )->dots.twilight_rot->copy( s->target, DOT_COPY_START, p()->actions.twilight_rot );
+        ++twilight_rot_spread_targets;
+      }
     }
 
     double composite_da_multiplier( const action_state_t* s ) const override
@@ -6454,6 +6558,15 @@ struct boomstick_t : public hunter_spell_t
       p()->buffs.grenade_juggler->trigger();
     
     hunter_spell_t::execute();
+
+    if ( p()->tier_set.mid_s3_sv_2pc.ok() )
+    {
+      dot_t* twilight_rot = p()->get_target_data( target )->dots.twilight_rot;
+      if ( twilight_rot->is_ticking() )
+        twilight_rot->adjust_duration( 16_s, 35_s );
+      else
+        p()->actions.twilight_rot->execute_on_target( target );
+    }
   }
 
   void tick( dot_t* dot ) override
@@ -6521,6 +6634,15 @@ struct takedown_t : public hunter_spell_t
       p()->buffs.tip_of_the_spear->trigger( as<int>( p()->talents.twin_fangs->effectN( 1 ).base_value() ) );
 
     hunter_spell_t::execute();
+
+    if ( p()->tier_set.mid_s3_sv_2pc.ok() )
+    {
+      dot_t* twilight_rot = p()->get_target_data( target )->dots.twilight_rot;
+      if ( twilight_rot->is_ticking() )
+        twilight_rot->adjust_duration( 16_s, 35_s );
+      else
+        p()->actions.twilight_rot->execute_on_target( target );
+    }
 
     // Takedown's Buff is applied before the damage event
     p()->buffs.takedown->trigger();
@@ -6759,6 +6881,28 @@ struct kill_command_t: public hunter_spell_t
     }
 
     p()->buffs.natures_ally_3->expire();
+  }
+
+  double cost_pct_multiplier() const override
+  {
+    double multiplier = hunter_spell_t::cost_pct_multiplier();
+
+    if ( p()->specialization() == HUNTER_BEAST_MASTERY && p()->tier_set.mid_s3_bm_4pc.ok() &&
+         p()->buffs.void_claws->up() )
+      multiplier *= 1 + p()->tier_set.mid_s3_bm_void_claws->effectN( 3 ).percent();
+
+    return multiplier;
+  }
+
+  double recharge_rate_multiplier( const cooldown_t& cd ) const override
+  {
+    double multiplier = hunter_spell_t::recharge_rate_multiplier( cd );
+
+    if ( p()->specialization() == HUNTER_BEAST_MASTERY && p()->tier_set.mid_s3_bm_4pc.ok() &&
+         p()->buffs.void_claws->up() )
+      multiplier *= 1 + p()->tier_set.mid_s3_bm_void_claws->effectN( 2 ).percent();
+
+    return multiplier;
   }
 
   bool target_ready( player_t* candidate_target ) override
@@ -7059,6 +7203,12 @@ struct volley_t : public hunter_spell_t
       aoe = -1;
       background = dual = ground_aoe = true;
 
+      // 2026-10-14: Volley's damage is not buffed by Unnatural Causes, despite spelldata suggesting so.
+      if ( p->bugs )
+      {
+        affected_by.unnatural_causes.direct = as<uint8_t>( 0 );
+      }
+
       if ( p->talents.salvo.ok() )
       {
         salvo.targets = as<int>( p->talents.salvo->effectN( 1 ).base_value() );
@@ -7158,8 +7308,9 @@ struct wildfire_bomb_base_t : public hunter_ranged_attack_t
       {
         double am = hunter_spell_t::composite_ta_multiplier( s );
 
-        if ( as<double>( s->n_targets ) > reduced_aoe_targets )
-          am *= std::sqrt( reduced_aoe_targets / s->n_targets );
+        int targets = s->n_targets; 
+        if ( s->chain_target > 0 && as<double>( targets ) > reduced_aoe_targets )
+          am *= std::sqrt( reduced_aoe_targets / std::min( sim->max_aoe_enemies, targets ) );
 
         if ( s->chain_target == 0 )
           am *= 1.0 + p()->talents.wildfire_bomb->effectN( 3 ).percent();
@@ -7183,6 +7334,7 @@ struct wildfire_bomb_base_t : public hunter_ranged_attack_t
 
       aoe = -1;
       reduced_aoe_targets = p -> talents.wildfire_bomb -> effectN( 2 ).base_value();
+      full_amount_targets = 1;
       radius = 5; // XXX: It's actually a circle + cone, but we sadly can't really model that
 
       bomb_dot->reduced_aoe_targets = reduced_aoe_targets;
@@ -7407,8 +7559,6 @@ hunter_td_t::hunter_td_t( player_t* t, hunter_t* p ) : actor_target_data_t( t, p
     hydra_priority = p->rng().range( INT_MAX );
 
   double outland_venom_value = p->talents.outland_venom_debuff->effectN( 1 ).percent();
-  if ( p->bugs )
-    outland_venom_value /= 2; // 2026-01-24: Outland Venom is only giving half of its value.
   debuffs.outland_venom = make_buff( *this, "outland_venom", p->talents.outland_venom_debuff )
     ->set_default_value( outland_venom_value )
     ->disable_ticking( true );
@@ -7423,8 +7573,11 @@ hunter_td_t::hunter_td_t( player_t* t, hunter_t* p ) : actor_target_data_t( t, p
 
   debuffs.sentinels_mark = make_buff( *this, "sentinels_mark", p->talents.sentinels_mark )
     ->set_default_value_from_effect( p->specialization() == HUNTER_MARKSMANSHIP ? 1 : 2 );
+  
+  debuffs.blood_fletching = make_buff( *this, "blood_fletching", p->talents.blood_fletching_debuff );
 
   dots.wildfire_bomb = t->get_dot( p->talents.shrapnel_bomb ? "wildfire_bomb_bleed" : "wildfire_bomb_dot", p );
+  dots.twilight_rot = t->get_dot( "twilight_rot", p );
   dots.sanctified_armaments = t->get_dot( "sanctified_armaments", p );
   dots.black_arrow = t -> get_dot( "black_arrow_dot", p );
   dots.barbed_shot = t -> get_dot( "barbed_shot", p );
@@ -7789,7 +7942,6 @@ void hunter_t::init_spells()
     talents.bullseye_buff                     = talents.bullseye->effectN( 1 ).trigger();
     talents.feathered_frenzy                  = find_talent_spell( talent_tree::SPECIALIZATION, "Feathered Frenzy", HUNTER_MARKSMANSHIP );
     talents.master_marksman                   = find_talent_spell( talent_tree::SPECIALIZATION, "Master Marksman", HUNTER_MARKSMANSHIP );
-    talents.master_marksman_bleed             = talents.master_marksman.ok() ? find_spell( 269576 ) : spell_data_t::not_found();
     talents.eagles_accuracy                   = find_talent_spell( talent_tree::SPECIALIZATION, "Eagle's Accuracy", HUNTER_MARKSMANSHIP );
 
     talents.unmatched_precision               = find_talent_spell( talent_tree::SPECIALIZATION, "Unmatched Precision", HUNTER_MARKSMANSHIP );
@@ -7810,7 +7962,12 @@ void hunter_t::init_spells()
     talents.windrunner_quiver                 = find_talent_spell( talent_tree::SPECIALIZATION, "Windrunner Quiver", HUNTER_MARKSMANSHIP );
     talents.accuracy_by_volume                = find_talent_spell( talent_tree::SPECIALIZATION, "Accuracy By Volume", HUNTER_MARKSMANSHIP );
     talents.salvo                             = find_talent_spell( talent_tree::SPECIALIZATION, "Salvo", HUNTER_MARKSMANSHIP );
-    talents.unload                            = find_talent_spell( talent_tree::SPECIALIZATION, "Unload", HUNTER_MARKSMANSHIP );
+    talents.blood_fletching                   = find_talent_spell( talent_tree::SPECIALIZATION, "Blood Fletching", HUNTER_MARKSMANSHIP );
+    talents.blood_fletching_damage            = talents.blood_fletching.ok() ? find_spell( 1319015 ) : spell_data_t::not_found();
+    talents.blood_fletching_debuff            = talents.blood_fletching.ok() ? find_spell( 1319016 ) : spell_data_t::not_found();
+    talents.master_marksman_bleed             = ( talents.master_marksman.ok() || talents.blood_fletching.ok() )
+                                                  ? find_spell( 269576 )
+                                                  : spell_data_t::not_found();
 
     talents.take_aim_1                        = find_talent_spell( talent_tree::SPECIALIZATION, "Take Aim", 1 );
     talents.take_aim_2                        = find_talent_spell( talent_tree::SPECIALIZATION, "Take Aim", 2 );
@@ -7913,7 +8070,6 @@ void hunter_t::init_spells()
     talents.bleak_arrows                = find_talent_spell( talent_tree::HERO, "Bleak Arrows" );
     talents.bleak_arrows_spell          = talents.bleak_arrows.ok() ? find_spell( 467718 ) : spell_data_t::not_found();
     talents.soul_drinker                = find_talent_spell( talent_tree::HERO, "Soul Drinker" );
-    talents.deathblow_buff              = ( talents.deathblow.ok() || talents.black_arrow.ok() ) ? find_spell( 378770 ) : spell_data_t::not_found();
     talents.bleak_powder                = find_talent_spell( talent_tree::HERO, "Bleak Powder" );
     talents.bleak_powder_spell          = talents.bleak_powder.ok() ? ( specialization() == HUNTER_MARKSMANSHIP ? find_spell( 467914 ) : find_spell( 472084 ) ) : spell_data_t::not_found();
     talents.corpsecaller                = find_talent_spell( talent_tree::HERO, "Corpsecaller" );
@@ -8054,6 +8210,26 @@ void hunter_t::init_spells()
   tier_set.mid_s2_sv_2pc        = sets->set( HUNTER_SURVIVAL, MID2, B2 );
   tier_set.mid_s2_sv_4pc        = sets->set( HUNTER_SURVIVAL, MID2, B4 );
 
+  tier_set.mid_s3_bm_2pc        = sets->set( HUNTER_BEAST_MASTERY, MID3, B2 );
+  tier_set.mid_s3_bm_4pc        = sets->set( HUNTER_BEAST_MASTERY, MID3, B4 );
+  tier_set.mid_s3_bm_void_claws = tier_set.mid_s3_bm_2pc.ok() ? find_spell( 1326577 ) : spell_data_t::not_found();
+  tier_set.mid_s3_bm_void_nova  = tier_set.mid_s3_bm_2pc.ok() ? find_spell( 1326578 ) : spell_data_t::not_found();
+
+  tier_set.mid_s3_mm_2pc           = sets->set( HUNTER_MARKSMANSHIP, MID3, B2 );
+  tier_set.mid_s3_mm_4pc           = sets->set( HUNTER_MARKSMANSHIP, MID3, B4 );
+  tier_set.mid_s3_mm_void_shot     = tier_set.mid_s3_mm_2pc.ok() ? find_spell( 1326251 ) : spell_data_t::not_found();
+  tier_set.mid_s3_mm_shadow_hunter = tier_set.mid_s3_mm_2pc.ok() ? find_spell( 1327270 ) : spell_data_t::not_found();
+
+  tier_set.mid_s3_sv_2pc           = sets->set( HUNTER_SURVIVAL, MID3, B2 );
+  tier_set.mid_s3_sv_4pc           = sets->set( HUNTER_SURVIVAL, MID3, B4 );
+  tier_set.mid_s3_sv_twilight_rot  = tier_set.mid_s3_sv_2pc.ok() ? find_spell( 1327054 ) : spell_data_t::not_found();
+  tier_set.mid_s3_sv_twilight_nova = tier_set.mid_s3_sv_4pc.ok() ? find_spell( 1327047 ) : spell_data_t::not_found();
+
+  talents.deathblow_buff =
+    ( talents.deathblow.ok() || talents.black_arrow.ok() || tier_set.mid_s3_mm_4pc.ok() )
+      ? find_spell( 378770 )
+      : spell_data_t::not_found();
+
   // Cooldowns
   cooldowns.salvo->duration = talents.volley->duration();
 
@@ -8093,6 +8269,9 @@ void hunter_t::init_spells()
 
   register_passive_effect_mask( talents.hoof_and_blade, effect_mask_t( true ).disable( 3 ) );
 
+  // Kill Command damage combines Alpha Predator and Pack Mentality additively and is handled manually.
+  register_passive_affect_list( talents.alpha_predator, affect_list_t( 4 ).remove_spell( 83381, 1232922 ) );
+
   deregister_passive_spell( talents.penetrating_shots );
 
   parse_all_class_passives();
@@ -8124,6 +8303,9 @@ void hunter_t::init_base_stats()
 
 void hunter_t::create_actions()
 {
+  if ( tier_set.mid_s3_mm_2pc.ok() )
+    actions.void_shot = new attacks::void_shot_t( this );
+
   player_t::create_actions();
 
   if ( talents.laceration.ok() )
@@ -8146,6 +8328,12 @@ void hunter_t::create_actions()
 
   if ( tier_set.mid_s2_bm_4pc.ok() )
     actions.cobra_cleave = new attacks::cobra_cleave_t( this );
+
+  if ( tier_set.mid_s3_sv_2pc.ok() )
+    actions.twilight_rot = new attacks::twilight_rot_t( this );
+
+  if ( tier_set.mid_s3_sv_4pc.ok() )
+    actions.twilight_nova = new attacks::twilight_nova_t( this );
 }
 
 void hunter_t::create_buffs()
@@ -8180,6 +8368,13 @@ void hunter_t::create_buffs()
           if ( _new > _old )
             cooldowns.aimed_shot->reset( true );
         } );
+
+  buffs.shadow_hunter =
+    make_buff( this, "shadow_hunter", tier_set.mid_s3_mm_shadow_hunter )
+      ->set_stack_change_callback( [ this ]( buff_t*, int, int ) {
+        cooldowns.aimed_shot->adjust_recharge_multiplier();
+        cooldowns.rapid_fire->adjust_recharge_multiplier();
+      } );
 
   buffs.trueshot =
     make_buff( this, "trueshot", talents.trueshot )
@@ -8353,6 +8548,14 @@ void hunter_t::create_buffs()
     make_buff( this, "cobra_fang", tier_set.mid_s2_bm_4pc_buff )
       ->set_chance( tier_set.mid_s2_bm_4pc.ok() );
 
+  buffs.void_claws =
+    make_buff( this, "void_claws", tier_set.mid_s3_bm_void_claws )
+      ->set_chance( tier_set.mid_s3_bm_2pc.ok() )
+      ->set_stack_change_callback( [ this ]( buff_t*, int, int ) {
+        if ( tier_set.mid_s3_bm_4pc.ok() )
+          cooldowns.kill_command->adjust_recharge_multiplier();
+      } );
+
   // Hero Talents
 
   buffs.howl_of_the_pack_leader_wyvern = 
@@ -8510,6 +8713,7 @@ void hunter_t::init_rng()
   
   rppm.corpsecaller             = get_rppm( "Corpsecaller", talents.corpsecaller );
   rppm.let_fly                  = get_rppm( "Let Fly", tier_set.mid_s1_mm_4pc );
+  rppm.void_claws               = get_rppm( "Void Claws", tier_set.mid_s3_bm_2pc );
 
   accumulated_rng.dire_command  = get_accumulated_rng( "Dire Command", prd::find_constant( talents.dire_command->effectN( 1 ).percent() ) );
 }
@@ -8698,36 +8902,91 @@ void hunter_t::init_special_effects()
     cb -> initialize();
   }
 
-  if ( talents.master_marksman.ok() )
+  if ( talents.master_marksman.ok() || talents.blood_fletching.ok() )
   {
     struct master_marksman_cb_t : public dbc_proc_callback_t
     {
-      double bleed_amount;
+      hunter_t* owner;
       action_t* bleed;
 
-      master_marksman_cb_t( const special_effect_t& e, double amount, action_t* bleed ) : dbc_proc_callback_t( e.player, e ),
-        bleed_amount( amount ), bleed( bleed )
+      master_marksman_cb_t( const special_effect_t& e, hunter_t* p, action_t* bleed ) : dbc_proc_callback_t( e.player, e ),
+        owner( p ), bleed( bleed )
       {
       }
 
       void execute( const spell_data_t* spell, player_t* t, action_state_t* s ) override
       {
+        if ( !t || !s )
+          return;
+
+        const bool aimed_shot_crit =
+          s->action &&
+          ( s->action->data().id() == owner->talents.aimed_shot->id() ||
+            ( owner->tier_set.mid_s3_mm_void_shot.ok() &&
+              s->action->data().id() == owner->tier_set.mid_s3_mm_void_shot->id() ) );
+        double bleed_amount = 0;
+
+        if ( aimed_shot_crit && owner->talents.blood_fletching.ok() )
+        {
+          bleed_amount = owner->talents.blood_fletching->effectN( 1 ).percent();
+        }
+        else if ( owner->talents.master_marksman.ok() )
+        {
+          bleed_amount = owner->talents.master_marksman->effectN( 1 ).percent();
+        }
+        else
+        {
+          return;
+        }
+
         dbc_proc_callback_t::execute( spell, t, s );
 
-        double amount = s -> result_amount * bleed_amount;
+        double amount = s->result_amount * bleed_amount;
         if ( amount > 0 )
-          residual_action::trigger( bleed, s -> target, amount );
+          residual_action::trigger( bleed, t, amount );
       }
     };
 
     auto const effect = new special_effect_t( this );
     effect -> name_str = "master_marksman";
-    effect -> spell_id = talents.master_marksman -> id();
+    effect -> spell_id = talents.master_marksman.ok() ? talents.master_marksman->id()
+                                                       : talents.blood_fletching->id();
     effect -> proc_flags2_ = PF2_CRIT;
     special_effects.push_back( effect );
 
-    auto cb = new master_marksman_cb_t( *effect, talents.master_marksman -> effectN( 1 ).percent(), new attacks::master_marksman_t( this ) );
+    auto cb = new master_marksman_cb_t( *effect, this, new attacks::master_marksman_t( this ) );
     cb -> initialize();
+  }
+
+  if ( talents.blood_fletching.ok() )
+  {
+    struct blood_fletching_damage_cb_t : public dbc_proc_callback_t
+    {
+      hunter_t* owner;
+      action_t* damage;
+
+      blood_fletching_damage_cb_t( const special_effect_t& e, hunter_t* p, action_t* a )
+        : dbc_proc_callback_t( e.player, e ), owner( p ), damage( a )
+      {
+      }
+
+      void execute( const spell_data_t* spell, player_t* t, action_state_t* s ) override
+      {
+        if ( !t || !s || !owner->get_target_data( t )->debuffs.blood_fletching->check() )
+          return;
+
+        dbc_proc_callback_t::execute( spell, t, s );
+        damage->execute_on_target( t );
+      }
+    };
+
+    auto const damage_effect = new special_effect_t( this );
+    damage_effect->name_str = "blood_fletching";
+    damage_effect->spell_id = talents.blood_fletching->id();
+    damage_effect->proc_flags2_ = PF2_ALL_HIT | PF2_PERIODIC_DAMAGE;
+    special_effects.push_back( damage_effect );
+    auto damage_cb = new blood_fletching_damage_cb_t( *damage_effect, this, new attacks::blood_fletching_damage_t( this ) );
+    damage_cb->initialize();
   }
 }
 

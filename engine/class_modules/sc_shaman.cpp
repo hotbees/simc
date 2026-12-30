@@ -1236,6 +1236,7 @@ public:
   unsigned dre_attempts;
   unsigned aws_counter;
   double lava_surge_attempts_normalized;
+  unsigned stormflurry_chain;
 
   /// Rolling Thunder last trigger
   timespan_t rt_last_trigger;
@@ -1270,6 +1271,7 @@ public:
     action_t* flame_shock;
     action_t* elemental_blast;
     action_t* lava_burst_pf;
+    action_t* void_meteor;
 
     action_t* lightning_rod;
 
@@ -1399,6 +1401,8 @@ public:
     buff_t* mid1_ele_2pc;
     buff_t* mid2_ele_4pc_builder;
     buff_t* mid2_ele_4pc_spender;
+    buff_t* void_surge;
+    buff_t* elemental_void;
 
 
     buff_t* storms_eye;
@@ -1896,6 +1900,8 @@ public:
     const spell_data_t* tww3_stormbringer_4pc;
     const spell_data_t* mid2_elemental_2p;
     const spell_data_t* mid2_elemental_4p;
+    const spell_data_t* mid3_elemental_2p;
+    const spell_data_t* mid3_elemental_4p;
   } spell;
 
   struct rng_obj_t
@@ -2064,6 +2070,7 @@ public:
   void trigger_flametongue_weapon( const action_state_t* );
   void trigger_hot_hand( const action_state_t* state );
   void trigger_lava_surge();
+  void trigger_mid3_elemental_4pc( player_t* target );
   void trigger_elemental_assault( const action_state_t* state );
   void trigger_stormflurry( const action_state_t* state );
   void trigger_imbuement_mastery( const action_state_t* state );
@@ -2091,7 +2098,7 @@ public:
   // Midnight Triggers
   void trigger_ride_the_lightning( const action_state_t* state, action_t* trigger );
   void trigger_thorims_invocation( const action_state_t* state );
-  void trigger_crash_lightning_proc( const action_state_t* state, strike_variant t );
+  void trigger_crash_lightning_proc( const action_state_t* state, strike_variant t, unsigned n_chain = 0U );
 
   // Legendary
   void trigger_deeply_rooted_elements( const action_state_t* state ); // 11.1 version
@@ -2480,6 +2487,7 @@ public:
   bool affected_by_ans_cast_time;
   bool affected_by_mid2_cost;
   bool affected_by_mid2_dmg;
+  bool affected_by_elemental_void;
 
 
   bool affected_by_stormkeeper_cast_time;
@@ -2517,6 +2525,7 @@ public:
       affected_by_ans_cast_time( false ),
       affected_by_mid2_cost(false),
       affected_by_mid2_dmg(false),
+      affected_by_elemental_void( false ),
       affected_by_stormkeeper_cast_time( false ),
       affected_by_stormkeeper_damage( false ),
       affected_by_stormkeeper_damage_tier( false ),
@@ -2568,6 +2577,9 @@ public:
     affected_by_ans_cast_time = ab::data().affected_by( player->buff.ancestral_swiftness->data().effectN( 2 ) );
     affected_by_mid2_cost    = ab::data().affected_by( player->buff.mid2_ele_4pc_spender->data().effectN( 1 ) );
     affected_by_mid2_dmg     = ab::data().affected_by( player->buff.mid2_ele_4pc_builder->data().effectN( 1 ) );
+    affected_by_elemental_void =
+        ab::data().affected_by( player->find_spell( 1326788 )->effectN( 1 ) ) ||
+        ab::data().affected_by( player->find_spell( 1326788 )->effectN( 2 ) );
 
 
     affected_by_elemental_unity_fe_da = ab::data().affected_by( player->buff.fire_elemental->data().effectN( 4 ) );
@@ -2601,6 +2613,18 @@ public:
 
   shaman_td_t* td( player_t* t ) const
   { return p()->get_target_data( t ); }
+
+  double action_multiplier() const override
+  {
+    double m = ab::action_multiplier();
+
+    if ( affected_by_elemental_void && p()->buff.elemental_void->up() )
+    {
+      m *= 1.0 + p()->buff.elemental_void->check_stack_value();
+    }
+
+    return m;
+  }
 
   static shaman_action_state_t* cast_state( action_state_t* s )
   { return debug_cast<shaman_action_state_t*>( s ); }
@@ -4459,7 +4483,7 @@ struct stormblast_t : public shaman_attack_t
   {
     shaman_attack_t::init();
 
-    snapshot_flags = update_flags = STATE_MUL_SPELL_DA | STATE_TGT_MUL_DA;
+    snapshot_flags = update_flags = STATE_MUL_SPELL_DA;
 
     may_proc_hot_hand = false;
     may_proc_ability_procs = false;
@@ -4481,8 +4505,7 @@ struct lightning_rod_damage_t : public shaman_spell_t
   {
     shaman_spell_t::init();
 
-    // Apparently only Enhancement gains the benefits of target modifiers for Lightning Rod.
-    snapshot_flags = update_flags = p()->specialization() == SHAMAN_ENHANCEMENT ? STATE_TGT_MUL_DA : 0;
+    snapshot_flags &= ~STATE_VERSATILITY;
   }
 };
 
@@ -4536,10 +4559,11 @@ struct crash_lightning_unleashed_t : public shaman_attack_t
 struct crash_lightning_attack_t : public shaman_attack_t
 {
   strike_variant strike_type; // Type of strike proccing the Crash Lightning damage
+  unsigned stormflurry_chain;
 
   crash_lightning_attack_t( shaman_t* p ) :
     shaman_attack_t( "crash_lightning_proc", p, p->find_spell( 195592 ) ),
-    strike_type( strike_variant::NORMAL )
+    strike_type( strike_variant::NORMAL ), stormflurry_chain( 0U )
   {
     weapon     = &( p->main_hand_weapon );
     background = true;
@@ -4558,7 +4582,8 @@ struct crash_lightning_attack_t : public shaman_attack_t
 
     if ( strike_type == strike_variant::STORMFLURRY )
     {
-      m *= p()->talent.stormflurry->effectN( 2 ).percent();
+      assert( stormflurry_chain > 0 );
+      m *= p()->talent.stormflurry->effectN( 2 ).percent() / as<double>( stormflurry_chain );
     }
 
     // MID2 enhancement 4 piece applies the average of the on-going snapshotted Static Charge
@@ -4584,9 +4609,16 @@ struct crash_lightning_attack_t : public shaman_attack_t
   }
 
   // Inherit "strike type" from the ability that triggers the aoe Crash Lightning proc
-  void trigger( const action_state_t* strike_state, strike_variant st )
+  void trigger( const action_state_t* strike_state, strike_variant st, unsigned n_chain )
   {
+    if ( sim->debug )
+    {
+      sim->out_debug.print( "{} {} trigger strike_variant={}, chained={}",
+        player->name(), name(), static_cast<unsigned>( st ), n_chain );
+    }
+
     strike_type = st;
+    stormflurry_chain = n_chain;
     set_target( strike_state->target );
 
     // Snapshot state here as Crash Lightning buff may be scheduled to expire on the same timestamp.
@@ -4600,9 +4632,10 @@ struct crash_lightning_attack_t : public shaman_attack_t
 struct stormstrike_attack_state_t : public shaman_action_state_t
 {
   bool stormblast;
+  unsigned stormflurry_chain;
 
   stormstrike_attack_state_t( action_t* action_, player_t* target_ ) :
-    shaman_action_state_t( action_, target_ ), stormblast( false )
+    shaman_action_state_t( action_, target_ ), stormblast( false ), stormflurry_chain( 0U )
   { }
 
   void initialize() override
@@ -4610,6 +4643,7 @@ struct stormstrike_attack_state_t : public shaman_action_state_t
     shaman_action_state_t::initialize();
 
     stormblast = false;
+    stormflurry_chain = 0U;
   }
 
   void copy_state( const action_state_t* s ) override
@@ -4618,13 +4652,14 @@ struct stormstrike_attack_state_t : public shaman_action_state_t
 
     auto lbs = debug_cast<const stormstrike_attack_state_t*>( s );
     stormblast = lbs->stormblast;
+    stormflurry_chain = lbs->stormflurry_chain;
   }
 
   std::ostringstream& debug_str( std::ostringstream& s ) override
   {
     shaman_action_state_t::debug_str( s );
 
-    s << " stormblast=" << stormblast;
+    s << " stormblast=" << stormblast << " stormflurry_chain=" << stormflurry_chain;
 
     return s;
   }
@@ -4633,14 +4668,15 @@ struct stormstrike_attack_state_t : public shaman_action_state_t
 struct stormstrike_attack_t : public shaman_attack_t
 {
   bool stormblast_trigger;
+  unsigned stormflurry_chain;
   strike_variant strike_type;
 
   action_t* stormblast;
 
   stormstrike_attack_t( util::string_view n, shaman_t* player, const spell_data_t* s, weapon_t* w,
                         strike_variant sf = strike_variant::NORMAL )
-    : shaman_attack_t( n, player, s ), stormblast_trigger( false ), strike_type( sf ),
-      stormblast( nullptr )
+    : shaman_attack_t( n, player, s ), stormblast_trigger( false ), stormflurry_chain( 0U ),
+      strike_type( sf ), stormblast( nullptr )
   {
     background = true;
     may_miss = may_dodge = may_parry = false;
@@ -4679,13 +4715,14 @@ struct stormstrike_attack_t : public shaman_attack_t
   action_state_t* new_state() override
   { return new stormstrike_attack_state_t( this, target ); }
 
-  double action_multiplier() const override
+  double composite_da_multiplier( const action_state_t* s ) const override
   {
-    double m = shaman_attack_t::action_multiplier();
+    double m = shaman_attack_t::composite_da_multiplier( s );
 
     if ( strike_type == strike_variant::STORMFLURRY )
     {
-      m *= p()->talent.stormflurry->effectN( 2 ).percent();
+      assert( stormflurry_chain > 0 );
+      m *= p()->talent.stormflurry->effectN( 2 ).percent() / as<double>( stormflurry_chain );
     }
 
     return m;
@@ -4697,6 +4734,7 @@ struct stormstrike_attack_t : public shaman_attack_t
 
     auto state = debug_cast<stormstrike_attack_state_t*>( s );
     state->stormblast = stormblast_trigger;
+    state->stormflurry_chain = stormflurry_chain;
   }
 
   void execute() override
@@ -4711,6 +4749,7 @@ struct stormstrike_attack_t : public shaman_attack_t
     }
 
     stormblast_trigger = false;
+    stormflurry_chain = 0U;
   }
 
   void impact( action_state_t* s ) override
@@ -4741,7 +4780,6 @@ struct windlash_t : public shaman_attack_t
     background = repeating = may_miss = may_dodge = may_parry = ignores_armor = true;
     may_proc_ability_procs = may_glance = special = false;
     weapon                                        = w;
-    weapon_multiplier                             = 1.0;
     base_execute_time                             = w->swing_time;
     trigger_gcd                                   = timespan_t::zero();
   }
@@ -4750,6 +4788,16 @@ struct windlash_t : public shaman_attack_t
   proc_types proc_type() const override
   {
     return PROC1_MELEE;
+  }
+
+  double action_multiplier() const override
+  {
+    double m = shaman_attack_t::action_multiplier();
+
+    // Cancel out autoattack multiplier, use "weapon damage%" instead
+    m /= player->auto_attack_multiplier;
+
+    return m;
   }
 
   timespan_t execute_time() const override
@@ -4829,6 +4877,13 @@ struct sundering_splitstream_t : public shaman_attack_t
     shaman_attack_t::execute();
 
     p()->trigger_earthsurge( execute_state, p()->talent.splitstream->effectN( 1 ).percent() );
+  }
+
+  void impact( action_state_t* s ) override
+  {
+    shaman_attack_t::impact( s );
+
+    td( s->target )->debuff.lashing_flames->trigger();
   }
 };
 
@@ -5437,9 +5492,10 @@ struct lava_lash_t : public shaman_attack_t
 struct stormstrike_state_t : public shaman_action_state_t
 {
   bool stormblast;
+  unsigned stormflurry_chain;
 
   stormstrike_state_t( action_t* action_, player_t* target_ ) :
-    shaman_action_state_t( action_, target_ ), stormblast( false )
+    shaman_action_state_t( action_, target_ ), stormblast( false ), stormflurry_chain( 0U )
   { }
 
   void initialize() override
@@ -5447,6 +5503,7 @@ struct stormstrike_state_t : public shaman_action_state_t
     shaman_action_state_t::initialize();
 
     stormblast = false;
+    stormflurry_chain = 0U;
   }
 
   void copy_state( const action_state_t* s ) override
@@ -5455,13 +5512,14 @@ struct stormstrike_state_t : public shaman_action_state_t
 
     auto lbs = debug_cast<const stormstrike_state_t*>( s );
     stormblast = lbs->stormblast;
+    stormflurry_chain = lbs->stormflurry_chain;
   }
 
   std::ostringstream& debug_str( std::ostringstream& s ) override
   {
     shaman_action_state_t::debug_str( s );
 
-    s << " stormblast=" << stormblast;
+    s << " stormblast=" << stormblast << " stormflurry_chain=" << stormflurry_chain;
 
     return s;
   }
@@ -5475,9 +5533,10 @@ struct stormstrike_base_t : public shaman_attack_t
     player_t* target;
 
     bool stormblast;
+    unsigned n_chain;
 
-    stormflurry_event_t( stormstrike_base_t* a, player_t* t, timespan_t delay, bool sb ) :
-      event_t( *a->player, delay ), action( a ), target( t ), stormblast( sb )
+    stormflurry_event_t( stormstrike_base_t* a, player_t* t, timespan_t delay, bool sb, unsigned n ) :
+      event_t( *a->player, delay ), action( a ), target( t ), stormblast( sb ), n_chain( n )
     { }
 
     const char* name() const override
@@ -5492,19 +5551,20 @@ struct stormstrike_base_t : public shaman_attack_t
         return;
       }
 
-      action->trigger_stormflurry( target, stormblast );
+      action->trigger_stormflurry( target, stormblast, n_chain );
       action->proc_stormflurry->occur();
     }
   };
 
   stormstrike_attack_t *mh, *oh;
   strike_variant strike_type;
+  unsigned stormflurry_chain;
   stats::proc_tracker_t* proc_stormflurry;
 
   stormstrike_base_t( shaman_t* player, util::string_view name, const spell_data_t* spell,
                       util::string_view options_str, strike_variant t = strike_variant::NORMAL )
     : shaman_attack_t( name, player, spell ), mh( nullptr ), oh( nullptr ),
-      strike_type( t ), proc_stormflurry( nullptr )
+      strike_type( t ), stormflurry_chain( 0U ), proc_stormflurry( nullptr )
   {
     parse_options( options_str );
 
@@ -5532,7 +5592,7 @@ struct stormstrike_base_t : public shaman_attack_t
     }
   }
 
-  void trigger_stormflurry( player_t* t, bool stormblast )
+  void trigger_stormflurry( player_t* t, bool stormblast, unsigned n_chain )
   {
     auto s = get_state();
 
@@ -5543,6 +5603,7 @@ struct stormstrike_base_t : public shaman_attack_t
     // carried over. On live, stormflurries never "benefited" from Stormbringer in terms of being
     // able to proc a Stormblast.
     ss->stormblast = stormblast;
+    ss->stormflurry_chain = n_chain;
 
     pre_execute_state = s;
 
@@ -5586,15 +5647,17 @@ struct stormstrike_base_t : public shaman_attack_t
     {
       auto ss = debug_cast<const stormstrike_state_t*>( execute_state );
       mh->stormblast_trigger = ss->stormblast;
+      mh->stormflurry_chain = ss->stormflurry_chain;
       mh->execute_on_target( execute_state->target );
       if ( oh )
       {
         oh->stormblast_trigger = ss->stormblast;
+        oh->stormflurry_chain = ss->stormflurry_chain;
         oh->execute_on_target( execute_state->target );
       }
       if ( p()->buff.crash_lightning->up() )
       {
-        p()->trigger_crash_lightning_proc( execute_state, strike_type );
+        p()->trigger_crash_lightning_proc( execute_state, strike_type, ss->stormflurry_chain );
       }
     }
 
@@ -6459,6 +6522,7 @@ struct chained_base_t : public shaman_spell_t
 struct chain_lightning_t : public chained_base_t
 {
   strike_variant sv;
+  unsigned stormflurry_chain;
 
   chain_lightning_t( shaman_t* player, util::string_view options_str ) :
     chain_lightning_t( player, "chain_lightning", player->talent.chain_lightning,
@@ -6478,7 +6542,7 @@ struct chain_lightning_t : public chained_base_t
     unsigned t, util::string_view options_str )
     : chained_base_t( player, name_str, t, spell,
         player->spec.maelstrom->effectN( 5 ).resource( RESOURCE_MAELSTROM ), options_str ),
-        sv( strike_variant::NORMAL )
+        sv( strike_variant::NORMAL ), stormflurry_chain( 0U )
   {
     if ( player->mastery.elemental_overload->ok() )
     {
@@ -6503,6 +6567,7 @@ struct chain_lightning_t : public chained_base_t
       background = true;
       base_execute_time = 0_s;
       base_costs[ RESOURCE_MANA ] = 0;
+      base_multiplier = player->talent.ride_the_lightning->effectN( 2 ).percent();
       // Arc Discharge + Ride The Lightning CL gets grouped under AD in reports
       if ( !is_variant( spell_variant::ARC_DISCHARGE ) )
       {
@@ -6536,9 +6601,15 @@ struct chain_lightning_t : public chained_base_t
     }
   }
 
-  void trigger( strike_variant sv_, player_t* target )
+  void trigger( strike_variant sv_, player_t* target, unsigned n_chain = 0U )
   {
+    if ( sim->debug )
+    {
+      sim->out_debug.print( "{} {} trigger strike_variant={}, chained={}",
+        player->name(), name(), static_cast<unsigned>( sv_ ), n_chain );
+    }
     sv = sv_;
+    stormflurry_chain = n_chain;
 
     execute_on_target( target );
   }
@@ -6609,7 +6680,8 @@ struct chain_lightning_t : public chained_base_t
 
     if ( sv == strike_variant::STORMFLURRY )
     {
-      m *= p()->talent.stormflurry->effectN( 2 ).percent();
+      assert( stormflurry_chain > 0 );
+      m *= p()->talent.stormflurry->effectN( 2 ).percent() / as<double>( stormflurry_chain );
     }
 
     return m;
@@ -6645,11 +6717,19 @@ struct chain_lightning_t : public chained_base_t
 
   void execute() override
   {
+    bool stormkeeper_empowered = is_variant( spell_variant::NORMAL ) &&
+        p()->specialization() == SHAMAN_ELEMENTAL && p()->buff.stormkeeper->up();
+
     if ( is_variant( spell_variant::NORMAL ) )
     {
       p()->buff.mid2_ele_4pc_builder->decrement();
     }
     chained_base_t::execute();
+
+    if ( stormkeeper_empowered )
+    {
+      p()->trigger_mid3_elemental_4pc( execute_state->target );
+    }
 
     if ( is_variant( spell_variant::NORMAL ) && p()->specialization() == SHAMAN_ELEMENTAL )
     {
@@ -6770,6 +6850,16 @@ struct storms_eye_t : public shaman_spell_t
 };
 
 
+
+struct void_meteor_t : public shaman_spell_t
+{
+  explicit void_meteor_t( shaman_t* player )
+    : shaman_spell_t( "void_meteor", player, player->find_spell( 1326752 ) )
+  {
+    background = true;
+    callbacks = false;
+  }
+};
 
 // Lava Burst Spell =========================================================
 
@@ -7238,9 +7328,15 @@ struct lava_burst_t : public shaman_spell_t
 
   void execute() override
   {
+    bool void_surge_active = is_variant( spell_variant::NORMAL ) && p()->buff.void_surge->up();
     bool had_ancestral_swiftness_buff = p()->buff.ancestral_swiftness->check();
     shaman_spell_t::execute();
     bool ancestral_swiftness_consumed = had_ancestral_swiftness_buff && !p()->buff.ancestral_swiftness->check();
+
+    if ( void_surge_active )
+    {
+      p()->action.void_meteor->execute_on_target( execute_state->target );
+    }
 
     if ( is_variant( spell_variant::NORMAL ) && p()->talent.master_of_the_elements->ok() )
     {
@@ -7253,6 +7349,11 @@ struct lava_burst_t : public shaman_spell_t
          p()->buff.lava_surge->check() )
     {
       p()->buff.lava_surge->decrement();
+    }
+
+    if ( void_surge_active && !p()->lava_surge_during_lvb && p()->buff.void_surge->up() )
+    {
+      p()->buff.void_surge->decrement();
     }
 
     p()->lava_surge_during_lvb = false;
@@ -7275,6 +7376,8 @@ struct lava_burst_t : public shaman_spell_t
         p()->action.lava_burst_pf->execute_on_target( t );
       }
       p()->buff.purging_flames->decrement();
+
+      this->target_cache.is_valid = false;
     }
 
     // [BUG] 2024-08-23 Supercharge works on Lava Burst in-game
@@ -7291,7 +7394,7 @@ struct lava_burst_t : public shaman_spell_t
 
   timespan_t execute_time() const override
   {
-    if ( p()->buff.lava_surge->up() )
+    if ( p()->buff.lava_surge->up() || p()->buff.void_surge->up() )
     {
       return timespan_t::zero();
     }
@@ -7422,6 +7525,9 @@ struct lightning_bolt_t : public shaman_spell_t
 
   void execute() override
   {
+    bool stormkeeper_empowered = is_variant( spell_variant::NORMAL ) &&
+        p()->specialization() == SHAMAN_ELEMENTAL && p()->buff.stormkeeper->up();
+
     shaman_spell_t::execute();
     p()->buff.mid2_ele_4pc_builder->decrement();
     if ( is_variant( spell_variant::NORMAL ) && p()->specialization() == SHAMAN_ELEMENTAL )
@@ -7432,6 +7538,10 @@ struct lightning_bolt_t : public shaman_spell_t
       }
       p()->sk_during_cast = false;
 
+      if ( stormkeeper_empowered )
+      {
+        p()->trigger_mid3_elemental_4pc( execute_state->target );
+      }
 
       if ( p()->talent.routine_communication.ok() && p()->rng_obj.routine_communication->trigger() )
       {
@@ -9170,8 +9280,6 @@ struct totem_pulse_action_t : public T
         this->stats = ( *it )->get_stats( this->name(), this );
       }
     }
-
-    this->snapshot_flags = this->update_flags = this->snapshot_flags & ~( STATE_MUL_PET | STATE_TGT_MUL_PET );
   }
 
   shaman_t* o() const
@@ -9443,14 +9551,6 @@ struct surging_bolt_t : public spell_totem_action_t
     : spell_totem_action_t( "surging_bolt", totem, totem->find_spell( 458267 ) )
   {
     background = true;
-  }
-
-  void init() override
-  {
-    spell_totem_action_t::init();
-
-    // Surging Bolt appears to be special and actually inherit guardian modifiers, so enable them
-    snapshot_flags = update_flags = snapshot_flags | STATE_MUL_PET;
   }
 
   double action_da_multiplier() const override
@@ -10607,6 +10707,13 @@ void shaman_t::create_actions()
 {
   parse_player_effects_t::create_actions();
 
+  if ( specialization() == SHAMAN_ELEMENTAL &&
+       ( sets->has_set_bonus( SHAMAN_ELEMENTAL, MID3, B2 ) ||
+         sets->has_set_bonus( SHAMAN_ELEMENTAL, MID3, B4 ) ) )
+  {
+    action.void_meteor = new void_meteor_t( this );
+  }
+
   windfury_mh = new windfury_attack_t( "windfury_attack", this, find_spell( 25504 ), &( main_hand_weapon ) );
   flametongue = new flametongue_weapon_spell_t( "flametongue_attack", this,
       specialization() == SHAMAN_ENHANCEMENT
@@ -11446,6 +11553,8 @@ void shaman_t::init_spells()
   spell.tww3_stormbringer_4pc = conditional_spell_lookup( sets->has_set_bonus( HERO_STORMBRINGER, TWW3, B4 ), 1236409 );
   spell.mid2_elemental_2p = sets->set( SHAMAN_ELEMENTAL, MID2, B2 );
   spell.mid2_elemental_4p            = sets->set( SHAMAN_ELEMENTAL, MID2, B4 );
+  spell.mid3_elemental_2p = sets->set( SHAMAN_ELEMENTAL, MID3, B2 );
+  spell.mid3_elemental_4p = sets->set( SHAMAN_ELEMENTAL, MID3, B4 );
 
   // Misc spell-related init
   max_active_flame_shock   = as<unsigned>( find_spell( 470411 )->max_targets() );
@@ -12000,7 +12109,9 @@ void shaman_t::trigger_lava_surge()
     return;
   }
 
-  if ( buff.lava_surge->check() )
+  bool mid3_2pc = sets->has_set_bonus( SHAMAN_ELEMENTAL, MID3, B2 );
+
+  if ( buff.lava_surge->check() || ( mid3_2pc && buff.void_surge->check() ) )
   {
     proc.wasted_lava_surge->occur();
   }
@@ -12017,7 +12128,25 @@ void shaman_t::trigger_lava_surge()
     lava_surge_during_lvb = true;
   }
 
-  buff.lava_surge->trigger();
+  if ( mid3_2pc )
+  {
+    buff.void_surge->trigger( as<int>( spell.mid3_elemental_2p->effectN( 2 ).base_value() ) );
+  }
+  else
+  {
+    buff.lava_surge->trigger();
+  }
+}
+
+void shaman_t::trigger_mid3_elemental_4pc( player_t* target )
+{
+  if ( !sets->has_set_bonus( SHAMAN_ELEMENTAL, MID3, B4 ) )
+  {
+    return;
+  }
+
+  action.void_meteor->execute_on_target( target );
+  buff.elemental_void->trigger();
 }
 
 void shaman_t::trigger_elemental_assault( const action_state_t* state )
@@ -12047,8 +12176,11 @@ void shaman_t::trigger_stormflurry( const action_state_t* state )
 
   if ( !rng().roll( talent.stormflurry->effectN( 1 ).percent() ) )
   {
+    stormflurry_chain = 0;
     return;
   }
+
+  stormflurry_chain++;
 
   auto a = state->action->id == 115356 ? action.stormflurry_ws : action.stormflurry_ss;
   auto s = debug_cast<const stormstrike_state_t*>( state );
@@ -12056,18 +12188,18 @@ void shaman_t::trigger_stormflurry( const action_state_t* state )
   timespan_t delay = rng().gauss<200,25>();
   if ( sim->debug )
   {
-    auto ss = static_cast<stormstrike_base_t*>( state->action );
     sim->out_debug.print(
       "{} scheduling stormflurry source={}, action={}, target={}, delay={}, chained={} stormblast={}",
       name(), state->action->name(), a->name(), state->target->name(), delay,
-      static_cast<unsigned>( ss->strike_type ), s->stormblast );
+      stormflurry_chain, s->stormblast );
   }
 
   // Note, on live, the stormblast does not propagate to the stormflurried strikes, but rather
   // determines the state upon executing the strike
   make_event<stormstrike_t::stormflurry_event_t>( *sim, static_cast<stormstrike_base_t*>( a ),
                                                  state->target, delay,
-                                                 s->stormblast );
+                                                 s->stormblast,
+                                                 stormflurry_chain );
 }
 
 void shaman_t::trigger_imbuement_mastery( const action_state_t* state )
@@ -12544,8 +12676,9 @@ void shaman_t::trigger_ride_the_lightning( const action_state_t* state, action_t
       break;
     default: // Strikes
     {
+      auto ss = debug_cast<const stormstrike_state_t*>( state );
       auto strike = debug_cast<stormstrike_base_t*>( state->action );
-      cl->trigger( strike->strike_type, state->target );
+      cl->trigger( strike->strike_type, state->target, ss->stormflurry_chain );
       break;
     }
   }
@@ -12579,14 +12712,14 @@ void shaman_t::trigger_thorims_invocation( const action_state_t* state )
   }
 }
 
-void shaman_t::trigger_crash_lightning_proc( const action_state_t* state, strike_variant t )
+void shaman_t::trigger_crash_lightning_proc( const action_state_t* state, strike_variant t, unsigned n_chain )
 {
   if ( !talent.crash_lightning.ok() )
   {
     return;
   }
 
-  debug_cast<crash_lightning_attack_t*>( action.crash_lightning_aoe )->trigger( state, t );
+  debug_cast<crash_lightning_attack_t*>( action.crash_lightning_aoe )->trigger( state, t, n_chain );
 }
 
 // shaman_t::init_buffs =====================================================
@@ -12693,6 +12826,14 @@ void shaman_t::create_buffs()
   buff.lava_surge = make_buff( this, "lava_surge", find_spell( 77762 ) )
                         ->set_activated( false )
                         ->set_chance( 1.0 );  // Proc chance is handled externally
+  buff.void_surge = make_buff( this, "void_surge", find_spell( 1326728 ) )
+    ->set_activated( false )
+    ->set_max_stack( 2 )
+    ->set_trigger_spell( spell.mid3_elemental_2p );
+  buff.elemental_void = make_buff( this, "elemental_void", find_spell( 1326788 ) )
+    ->set_default_value_from_effect( 1 )
+    ->set_stack_behavior( buff_stack_behavior::ASYNCHRONOUS )
+    ->set_trigger_spell( spell.mid3_elemental_4p );
 
   buff.master_of_the_elements = make_buff( this, "master_of_the_elements", talent.master_of_the_elements->effectN(1).trigger() )
           ->set_default_value( talent.master_of_the_elements->effectN( 2 ).percent() );
@@ -13461,30 +13602,32 @@ void shaman_t::init_action_list_enhancement()
   cooldowns->add_action( "use_item,slot=trinket2,if=!variable.trinket2_is_weird&((buff.ascendance.up|buff.doom_winds.up|pet.surging_totem.active|(fight_remains<=20)|(!talent.ascendance.enabled&!talent.doom_winds.enabled&!talent.surging_totem.enabled))|!trinket.2.has_use_buff)" );
   cooldowns->add_action( "use_item,name=font_of_venomous_rage,if=!buff.ascendance.up&((!trinket.1.has_use_buff&!trinket.2.has_use_buff)|time>=20)" );
   cooldowns->add_action( "potion,if=(buff.ascendance.up|buff.doom_winds.up|pet.surging_totem.active|(fight_remains%%300<=30)|(!talent.ascendance.enabled&!talent.doom_winds.enabled&!talent.surging_totem.enabled))" );
-  cooldowns->add_action( "blood_fury,if=(buff.ascendance.up|buff.doom_winds.up|pet.surging_totem.active|(fight_remains%%action.blood_fury.cooldown<=action.blood_fury.duration)|(!talent.ascendance.enabled&!talent.doom_winds.enabled&!talent.surging_totem.enabled))" );
-  cooldowns->add_action( "berserking,if=(buff.ascendance.up|buff.doom_winds.up|pet.surging_totem.active|(fight_remains%%action.berserking.cooldown<=action.berserking.duration)|(!talent.ascendance.enabled&!talent.doom_winds.enabled&!talent.surging_totem.enabled))" );
-  cooldowns->add_action( "fireblood,if=(buff.ascendance.up|buff.doom_winds.up|pet.surging_totem.active|(fight_remains%%action.fireblood.cooldown<=action.fireblood.duration)|(!talent.ascendance.enabled&!talent.doom_winds.enabled&!talent.surging_totem.enabled))" );
-  cooldowns->add_action( "ancestral_call,if=(buff.ascendance.up|buff.doom_winds.up|pet.surging_totem.active|(fight_remains%%action.ancestral_call.cooldown<=action.ancestral_call.duration)|(!talent.ascendance.enabled&!talent.doom_winds.enabled&!talent.surging_totem.enabled))" );
-  cooldowns->add_action( "invoke_external_buff,name=power_infusion,if=((talent.deeply_rooted_elements.enabled&buff.ascendance.remains>7.5)|(!talent.deeply_rooted_elements.enabled&(buff.ascendance.up|buff.doom_winds.up|pet.surging_totem.active))|(fight_remains%%120<=20)|(!talent.ascendance.enabled&!talent.doom_winds.enabled&!talent.surging_totem.enabled)|cooldown.ascendance.remains<gcd.max)" );
+  cooldowns->add_action( "blood_fury,if=(buff.ascendance.up|buff.doom_winds.up|(fight_remains%%action.blood_fury.cooldown<=action.blood_fury.duration)|(!talent.ascendance.enabled&!talent.doom_winds.enabled&!talent.surging_totem.enabled))" );
+  cooldowns->add_action( "berserking,if=(buff.ascendance.up|buff.doom_winds.up|(fight_remains%%action.berserking.cooldown<=action.berserking.duration)|(!talent.ascendance.enabled&!talent.doom_winds.enabled&!talent.surging_totem.enabled))" );
+  cooldowns->add_action( "fireblood,if=(buff.ascendance.up|buff.doom_winds.up|(fight_remains%%action.fireblood.cooldown<=action.fireblood.duration)|(!talent.ascendance.enabled&!talent.doom_winds.enabled&!talent.surging_totem.enabled))" );
+  cooldowns->add_action( "ancestral_call,if=(buff.ascendance.up|buff.doom_winds.up|(fight_remains%%action.ancestral_call.cooldown<=action.ancestral_call.duration)|(!talent.ascendance.enabled&!talent.doom_winds.enabled&!talent.surging_totem.enabled))" );
+  cooldowns->add_action( "invoke_external_buff,name=power_infusion,if=((talent.deeply_rooted_elements.enabled&buff.ascendance.remains>7.5)|(!talent.deeply_rooted_elements.enabled&(buff.ascendance.up|buff.doom_winds.up))|(fight_remains%%120<=20)|(!talent.ascendance.enabled&!talent.doom_winds.enabled&!talent.surging_totem.enabled)|cooldown.ascendance.remains<gcd.max)" );
 
   // Stormbringer Single Target
   single_sb->add_action( "primordial_storm,if=(buff.maelstrom_weapon.stack>=9|buff.primordial_storm.remains<=4&buff.maelstrom_weapon.stack>=5)" );
   single_sb->add_action( "voltaic_blaze,if=dot.flame_shock.remains=0&time<5" );
   single_sb->add_action( "flame_shock,if=!ticking" );
-  single_sb->add_action( "lava_lash,if=!debuff.lashing_flames.up&time<5" );
   single_sb->add_action( "stormstrike,if=time<1" );
   single_sb->add_action( "call_action_list,name=cooldowns,if=raid_event.adds.in>=60|fight_remains<=20" );
   single_sb->add_action( "sundering,if=(talent.surging_elements.enabled|talent.feral_spirit.enabled)&(raid_event.adds.in>=30|fight_remains<=12)" );
   single_sb->add_action( "doom_winds,if=raid_event.adds.in>=30|fight_remains<=10" );
-  single_sb->add_action( "voltaic_blaze,if=set_bonus.midnight_season_2_2pc" );
+  single_sb->add_action( "voltaic_blaze,if=set_bonus.midnight_season_2_2pc&buff.maelstrom_weapon.stack<9" );
   single_sb->add_action( "crash_lightning,if=!buff.crash_lightning.up|talent.storm_unleashed.enabled" );
   single_sb->add_action( "voltaic_blaze,if=(buff.doom_winds.up&buff.maelstrom_weapon.stack>=10-(1+2*talent.fire_nova.enabled)&!buff.maelstrom_weapon.stack=10)&talent.thorims_invocation.enabled" );
+  single_sb->add_action( "lava_lash,if=!debuff.lashing_flames.up&time<5" );
   single_sb->add_action( "windstrike,if=buff.maelstrom_weapon.stack>0&talent.thorims_invocation.enabled" );
-  single_sb->add_action( "ascendance,if=raid_event.adds.in>=60|fight_remains<=20" );
+  single_sb->add_action( "ascendance,if=(raid_event.adds.in>=60|fight_remains<=20)&!buff.doom_winds.up" );
   single_sb->add_action( "stormstrike,if=buff.doom_winds.up&talent.thorims_invocation.enabled" );
   single_sb->add_action( "crash_lightning,if=buff.doom_winds.up&talent.thorims_invocation.enabled" );
   single_sb->add_action( "tempest,if=buff.maelstrom_weapon.stack=10" );
   single_sb->add_action( "lightning_bolt,if=buff.maelstrom_weapon.stack=10" );
+  single_sb->add_action( "tempest,if=buff.maelstrom_weapon.stack>=8&(cooldown.voltaic_blaze.remains<=gcd.max|cooldown.crash_lightning.remains<=gcd.max)" );
+  single_sb->add_action( "lightning_bolt,if=buff.maelstrom_weapon.stack>=8&(cooldown.voltaic_blaze.remains<=gcd.max|cooldown.crash_lightning.remains<=gcd.max)" );
   single_sb->add_action( "stormstrike,if=charges_fractional>=1.8" );
   single_sb->add_action( "lava_lash,if=talent.lashing_flames.enabled" );
   single_sb->add_action( "stormstrike" );
@@ -13497,24 +13640,23 @@ void shaman_t::init_action_list_enhancement()
   single_sb->add_action( "flame_shock" );
 
   // Totemic Single Target
-  single_totemic->add_action( "voltaic_blaze,if=dot.flame_shock.remains=0" );
-  single_totemic->add_action( "flame_shock,if=!ticking" );
   single_totemic->add_action( "surging_totem,if=raid_event.adds.in>=30|fight_remains<=30" );
+  single_totemic->add_action( "crash_lightning,if=action.voltaic_blaze.ready&!dot.flame_shock.ticking" );
+  single_totemic->add_action( "voltaic_blaze,if=!dot.flame_shock.ticking" );
+  single_totemic->add_action( "flame_shock,if=!ticking" );
   single_totemic->add_action( "call_action_list,name=cooldowns" );
   single_totemic->add_action( "sundering,if=(talent.surging_elements.enabled|buff.whirling_earth.up|talent.feral_spirit.enabled)&(raid_event.adds.in>=30|fight_remains<=12)" );
   single_totemic->add_action( "lava_lash,if=buff.whirling_fire.up|buff.hot_hand.up" );
+  single_totemic->add_action( "voltaic_blaze,if=set_bonus.midnight_season_2_2pc&(!buff.doom_winds.up|buff.maelstrom_weapon.stack<8)" );
+  single_totemic->add_action( "primordial_storm,if=buff.bloodlust.up&buff.maelstrom_weapon.stack>=9" );
   single_totemic->add_action( "doom_winds,if=raid_event.adds.in>=30|fight_remains<=10" );
-  single_totemic->add_action( "voltaic_blaze,if=set_bonus.midnight_season_2_2pc" );
-  single_totemic->add_action( "crash_lightning,if=!buff.crash_lightning.up|talent.storm_unleashed.enabled" );
-  single_totemic->add_action( "primordial_storm,if=(buff.maelstrom_weapon.stack>=10|buff.primordial_storm.remains<3.5&buff.maelstrom_weapon.stack>=5)" );
+  single_totemic->add_action( "crash_lightning,if=!buff.crash_lightning.up|talent.storm_unleashed.enabled|(talent.thorims_invocation.enabled&(buff.doom_winds.up|buff.ascendance.up))" );
   single_totemic->add_action( "windstrike,if=talent.thorims_invocation.enabled&buff.ascendance.up" );
   single_totemic->add_action( "ascendance,if=ti_lightning_bolt" );
-  single_totemic->add_action( "crash_lightning,if=talent.thorims_invocation.enabled&buff.doom_winds.up|buff.ascendance.up" );
+  single_totemic->add_action( "primordial_storm,if=(buff.maelstrom_weapon.stack>=10|buff.primordial_storm.remains<3.5&buff.maelstrom_weapon.stack>=5)" );
   single_totemic->add_action( "stormstrike,if=talent.thorims_invocation.enabled&buff.doom_winds.up" );
-  single_totemic->add_action( "lightning_bolt,if=talent.elemental_tempo.enabled&(buff.maelstrom_weapon.stack>=5&(cooldown.lava_lash.remains>gcd.max)&(cooldown.lava_lash.remains<=buff.maelstrom_weapon.stack*0.3)|buff.maelstrom_weapon.stack>=10)" );
-  single_totemic->add_action( "crash_lightning,if=!buff.crash_lightning.up" );
+  single_totemic->add_action( "lightning_bolt,if=talent.elemental_tempo.enabled&buff.hot_hand.up&buff.maelstrom_weapon.stack>=9&(cooldown.lava_lash.remains>gcd.max)&(cooldown.lava_lash.remains<=buff.maelstrom_weapon.stack*0.3)" );
   single_totemic->add_action( "lava_lash" );
-  single_totemic->add_action( "sundering,if=cooldown.surging_totem.remains>25" );
   single_totemic->add_action( "stormstrike" );
   single_totemic->add_action( "voltaic_blaze" );
   single_totemic->add_action( "crash_lightning" );
@@ -13860,6 +14002,7 @@ void shaman_t::reset()
   ls_counter = 0U;
   dre_attempts = 0U;
   aws_counter                    = 0U;
+  stormflurry_chain = 0U;
   lava_surge_attempts_normalized = 0.0;
   action.ti_trigger = nullptr;
 

@@ -107,6 +107,19 @@ struct priest_pet_t : public pet_t
     return m;
   }
 
+  double composite_player_target_multiplier( player_t* target, school_e school ) const override
+  {
+    double multiplier = pet_t::composite_player_target_multiplier( target, school );
+    // Void Tear currently does not affect pet damage in game.
+    if ( !o().bugs && o().dot_spells.void_tear->ok() )
+    {
+      const auto* td = o().find_target_data( target );
+      if ( td && td->dots.void_tear->is_ticking() )
+        multiplier *= 1.0 + o().dot_spells.void_tear->effectN( 2 ).percent();
+    }
+    return multiplier;
+  }
+
   resource_e primary_resource() const override
   {
     return RESOURCE_ENERGY;
@@ -221,7 +234,7 @@ struct priest_pet_melee_t : public melee_attack_t
 
   virtual double composite_atonement_multiplier( action_state_t* /* s */ )
   {
-    double mul = p().o().talents.discipline.atonement->effectN( 1 ).percent();
+    double mul = 1.0;
 
     if ( !p().o().options.discipline_in_raid )
       mul *= 1 + p().o().talents.discipline.atonement->effectN( 3 ).percent();
@@ -230,9 +243,6 @@ struct priest_pet_melee_t : public melee_attack_t
     // if ( p().o().talents.discipline.abyssal_reverie.enabled() &&
     //     ( dbc::get_school_mask( s->action->school ) & SCHOOL_SHADOW ) != SCHOOL_SHADOW )
     //  mul *= 1 + p().o().talents.discipline.abyssal_reverie->effectN( 1 ).percent();
-
-    if ( p().o().talents.voidweaver.voidheart.enabled() && p().o().buffs.voidheart->check() )
-      mul *= 1.0 + p().o().talents.voidweaver.voidheart->effectN( 2 ).percent();
 
     return mul;
   }
@@ -332,14 +342,19 @@ struct priest_pet_spell_t : public parse_action_effects_t<spell_t>
 
   virtual double composite_atonement_multiplier( action_state_t* s )
   {
-    double mul = p().o().talents.discipline.atonement->effectN( 1 ).percent();
+    double mul = 1.0;
+
+    if ( !p().o().options.discipline_in_raid )
+      mul *= 1 + p().o().talents.discipline.atonement->effectN( 3 ).percent();
+
+    if ( p().o().talents.oracle.prophets_insight.enabled() &&
+         ( dbc::get_school_mask( s->action->school ) & SCHOOL_MASK_HOLY ) == SCHOOL_MASK_HOLY )
+      mul *= 1.0 + p().o().talents.oracle.prophets_insight->effectN( 4 ).percent();
 
     if ( p().o().talents.discipline.abyssal_reverie.enabled() &&
-         ( dbc::get_school_mask( s->action->school ) & SCHOOL_SHADOW ) != SCHOOL_SHADOW && affected_by_reveries )
+         ( dbc::get_school_mask( s->action->school ) & SCHOOL_MASK_SHADOW ) == SCHOOL_MASK_SHADOW &&
+         affected_by_reveries )
       mul *= 1 + p().o().talents.discipline.abyssal_reverie->effectN( 1 ).percent();
-
-    if ( p().o().talents.voidweaver.voidheart.enabled() && p().o().buffs.voidheart->check() )
-      mul *= 1.0 + p().o().talents.voidweaver.voidheart->effectN( 2 ).percent();
 
     return mul;
   }
@@ -351,7 +366,7 @@ struct priest_pet_spell_t : public parse_action_effects_t<spell_t>
     if ( result_is_hit( s->result ) )
     {
       if ( triggers_atonement && s->chain_target == 0 )
-        p().o().trigger_atonement( s, composite_atonement_multiplier( s ) );
+        p().o().trigger_atonement( s, composite_atonement_multiplier( s ), false );
     }
   }
 
@@ -452,14 +467,6 @@ struct base_fiend_pet_t : public priest_pet_t
     }
   }
 
-  void demise() override
-  {
-    priest_pet_t::demise();
-
-    // Always check expire, even without the talent, in case of void apparitions
-    o().idol_of_yshaarj_check_and_expire();
-  }
-
   action_t* create_action( util::string_view name, util::string_view options_str ) override;
 };
 
@@ -546,8 +553,6 @@ struct void_flay_t final : public priest_pet_spell_t
 
     if ( result_is_hit( s->result ) )
     {
-      p().o().trigger_atonement( s, composite_atonement_multiplier( s ) );
-
       if ( p().o().specialization() == PRIEST_SHADOW )
       {
         p().o().trigger_shadow_weaving( s );
@@ -588,6 +593,9 @@ struct shadowfiend_pet_t final : public base_fiend_pet_t
                                                               : o().find_spell( 343727 )->effectN( 1 ).percent() / 10 )
   {
     direct_power_mod = 0.408;  // New modifier after Spec Spell has been 0'd -- Anshlun 2020-10-06
+
+    if ( owner->dbc->wowv() >= wowv_t( 12, 2, 0 ) )
+      direct_power_mod *= 2.5;
 
     npc_id = 19668;
 
@@ -699,6 +707,9 @@ struct fiend_melee_t : public priest_pet_melee_t
     base_dd_min             = weapon->min_dmg;
     base_dd_max             = weapon->max_dmg;
     attack_power_mod.direct = 1.0;
+    if ( p.o().is_ptr() && p.o().specialization() == PRIEST_SHADOW &&
+         p.fiend_type == base_fiend_pet_t::fiend_type::Shadowfiend )
+      base_dd_multiplier *= 2.5;
   }
 
   base_fiend_pet_t& p()
@@ -743,7 +754,7 @@ struct fiend_melee_t : public priest_pet_melee_t
         p().o().trigger_shadow_weaving( s );
       }
 
-      p().o().trigger_atonement( s, composite_atonement_multiplier( s ) );
+      p().o().trigger_atonement( s, composite_atonement_multiplier( s ), false );
 
       if ( p().o().talents.shared.shadowfiend.enabled() || p().o().talents.shared.mindbender.enabled() )
       {
@@ -828,19 +839,16 @@ struct inescapable_torment_t final : public priest_pet_spell_t
     base_dd_min = base_dd_max = spell_power_mod.direct = 0.0;
   }
 
-  void trigger( player_t* target, bool deaths_torment_echo, double deaths_torment_mod )
+  void trigger( player_t* target, double deaths_torment_duration_mod, double deaths_torment_dmg_mod )
   {
     duration = data().effectN( 2 ).time_value();
 
-    if ( deaths_torment_echo )
-    {
-      duration *= deaths_torment_mod;
-    }
+    duration *= deaths_torment_duration_mod;
 
     set_target( target );
     execute();
 
-    damage->trigger( target, deaths_torment_mod );
+    damage->trigger( target, deaths_torment_dmg_mod );
   }
 
   void execute() override
@@ -1143,60 +1151,23 @@ namespace priestspace
 // Triggers all active "fiend" style pets to attack, can have all 3 out at once
 // TODO: refactor this
 // ==========================================================================
-void priest_t::trigger_inescapable_torment( player_t* target, bool echo, double mod )
+void priest_t::trigger_inescapable_torment( player_t* target, double duration_mod, double dmg_mod )
 {
   if ( !talents.shared.inescapable_torment.enabled() )
     return;
 
   // auto extend = talents.shared.inescapable_torment->effectN( 2 ).time_value() * mod;
 
-  if ( talents.shared.shadowfiend.enabled() && pets.shadowfiend.n_active_pets() > 0 )
+  for ( spawner::pet_spawner_t<pet_t, priest_t> pet_spawner : { pets.shadowfiend, pets.mindbender, pets.voidwraith } )
   {
-    for ( auto a_pet : pets.shadowfiend )
+    if ( pet_spawner.n_active_pets() > 0 )
     {
-      auto pet = debug_cast<fiend::base_fiend_pet_t*>( a_pet );
-      assert( pet->inescapable_torment );
-      pet->inescapable_torment->trigger( target, echo, mod );
-    }
-  }
-
-  if ( talents.shared.mindbender.enabled() && pets.mindbender.n_active_pets() > 0 )
-  {
-    for ( auto a_pet : pets.mindbender )
-    {
-      auto pet = debug_cast<fiend::base_fiend_pet_t*>( a_pet );
-      assert( pet->inescapable_torment );
-      pet->inescapable_torment->trigger( target, echo, mod );
-    }
-  }
-
-  if ( talents.voidweaver.voidwraith.enabled() && pets.voidwraith.n_active_pets() > 0 )
-  {
-    for ( auto a_pet : pets.voidwraith )
-    {
-      auto pet = debug_cast<fiend::base_fiend_pet_t*>( a_pet );
-      assert( pet->inescapable_torment );
-      pet->inescapable_torment->trigger( target, echo, mod );
-    }
-  }
-}
-
-// Before we remove the haste buff ensure no other pets are active
-void priest_t::idol_of_yshaarj_check_and_expire()
-{
-  // Don't condition this on the talent in case it is triggered from tentacle slam
-  if ( buffs.idol_of_yshaarj->check() )
-  {
-    auto shadowfiend_pets = pets.shadowfiend.n_active_pets();
-    auto mindbender_pets  = pets.mindbender.n_active_pets();
-    auto voidwraith_pets  = pets.voidwraith.n_active_pets();
-
-    sim->print_debug( "checking idol_of_yshaarj status, shadowfiend: {}, mindbender: {}, voidwraith: {}",
-                      shadowfiend_pets, mindbender_pets, voidwraith_pets );
-
-    if ( shadowfiend_pets + mindbender_pets + voidwraith_pets == 0 )
-    {
-      buffs.idol_of_yshaarj->expire();
+      for ( auto a_pet : pet_spawner )
+      {
+        auto pet = debug_cast<fiend::base_fiend_pet_t*>( a_pet );
+        assert( pet->inescapable_torment );
+        pet->inescapable_torment->trigger( target, duration_mod, dmg_mod );
+      }
     }
   }
 }

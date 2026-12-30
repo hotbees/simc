@@ -1419,7 +1419,7 @@ sim_t::sim_t()
     healing( 0 ),
     global_spawn_index( 0 ),
     max_player_level( -1 ),
-    queue_lag( 5_ms, 0_ms ),
+    queue_lag( 0_ms, 0_ms ),
     gcd_lag( 150_ms, 0_ms ),
     channel_lag( 250_ms, 0_ms ),
     queue_gcd_reduction( 100_ms ),
@@ -2366,6 +2366,8 @@ void sim_t::init_fight_style()
       // taking about 30 minutes to complete, a safeguard of 1.5 hours should be a safe point to assume something has gone wrong in the sim, either the 
       // input needs to be checked or something got stuck.
       max_time = 45_min;
+      // Ignore the main "dungeon" target as its not a valid target. 
+      ignore_invulnerable_targets = true;
       break;
 
     case FIGHT_STYLE_CLEAVE_ADD:

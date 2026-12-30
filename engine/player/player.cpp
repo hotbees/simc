@@ -2198,6 +2198,23 @@ void player_t::create_special_effects()
     }
   }
 
+  if ( midnight_opts.experimental_midnights_edge && items[ SLOT_MAIN_HAND ].active() )
+  {
+    for ( auto id : { 1318080, 1318086 } )
+    {
+      if ( unique_gear::find_special_effect( this, id ) )
+        continue;
+
+      special_effect_t effect( &items[ SLOT_MAIN_HAND ] );
+      effect.reset();
+
+      effect.type   = id == 1318086 ? SPECIAL_EFFECT_USE : SPECIAL_EFFECT_EQUIP;
+      effect.source = SPECIAL_EFFECT_SOURCE_ITEM;
+      unique_gear::initialize_special_effect( effect, id );
+      items[ SLOT_MAIN_HAND ].parsed.special_effects.push_back( new special_effect_t( effect ) );
+    }
+  }
+
   unique_gear::initialize_racial_effects( this );
 
   if ( sim->overrides.skyfury && may_benefit_from_skyfury() )
@@ -4771,9 +4788,18 @@ void player_t::min_threshold_trigger()
     }
   }
 
-  // If time to threshold is zero, there's no need to reset anything
+  // If time to threshold is zero, trigger ready at player_t::available()
   if ( time_to_threshold <= timespan_t::zero() )
   {
+    if( !readying )
+    {
+      if ( started_waiting > 0_ms )
+      {
+        iteration_waiting_time += sim->current_time() - started_waiting;
+        started_waiting = timespan_t::min();
+      }
+      readying = make_event<player_ready_event_t>( *sim, *this, available() );
+    }
     return;
   }
 
@@ -4824,10 +4850,10 @@ void player_t::create_buffs()
   // Infinite-Stacking Buffs and De-Buffs for everyone
   buffs.stunned = make_buff( this, "stunned" )
     ->set_max_stack( 1 )
-    ->set_expire_callback( [ this ]( buff_t*, int, timespan_t d )
+    ->set_expire_callback( [ this ]( buff_t*, int, timespan_t )
       {
-        if ( !sim->event_mgr.canceled && d == timespan_t::zero() )
-          trigger_ready();
+        if ( !sim->event_mgr.canceled )
+          schedule_ready();
       } );
 
   buffs.rooted = make_buff( this, "rooted" )->set_max_stack( 1 )->set_quiet( true );
@@ -9108,10 +9134,18 @@ struct berserking_t : public racial_spell_t
     harmful = false;
     target = p;
 
-    // Make a fallback since it's possible some APLs may want to use haste buffs like this as a conditional
-    buff = make_buff_fallback( data().ok(), p, "berserking", &data() )
-      ->set_cooldown( 0_ms )
-      ->set_pct_buff_type_from_data( true );
+    if ( !data().ok() )
+    {
+      background = true;
+    }
+
+    if ( ! ( buff = buff_t::find( p, "berserking" ) ) )
+    {
+      // Make a fallback since it's possible some APLs may want to use haste buffs like this as a conditional
+      buff = make_buff_fallback( data().ok(), p, "berserking", &data() )
+        ->set_cooldown( 0_ms )
+        ->set_pct_buff_type_from_data( true );
+    }
   }
 
   void execute() override
@@ -9135,7 +9169,12 @@ struct blood_fury_t : public racial_spell_t
     harmful = false;
     target = p;
 
-    if ( data().ok() )
+    if ( ! data().ok() )
+    {
+      background = true;
+    }
+
+    if ( ! ( buff = buff_t::find( p, "blood_fury" ) ) )
     {
       buff = make_buff<stat_buff_t>( p, "blood_fury", &data() )
         ->add_invalidate( CACHE_SPELL_POWER )
@@ -9164,8 +9203,15 @@ struct darkflight_t : public racial_spell_t
     parse_options( options_str );
     target = p;
 
-    if ( data().ok() )
+    if ( ! data().ok() )
+    {
+      background = true;
+    }
+
+    if ( ! ( buff = buff_t::find( p, "darkflight" ) ) )
+    {
       buff = make_buff( p, "darkflight", &data() )->set_movement_speed_buff_from_data();
+    }
   }
 
   void execute() override
@@ -9404,7 +9450,12 @@ struct fireblood_t : public racial_spell_t
     harmful = false;
     target = p;
 
-    if ( data().ok() )
+    if ( ! data().ok() )
+    {
+      background = true;
+    }
+
+    if ( ! ( buff = buff_t::find( p, "fireblood" ) ) )
     {
       auto stat_amount = p->find_spell( 265226 )->effectN( 1 ).average( p ) * 3.0;
 
@@ -9846,7 +9897,6 @@ struct wait_until_ready_t : public wait_fixed_t
 
 struct use_item_t : public action_t
 {
-  item_t* item;
   std::string use_name;
   action_t* action;
   buff_t* buff;
@@ -9856,7 +9906,6 @@ struct use_item_t : public action_t
 
   use_item_t( player_t* player, util::string_view options_str ) :
     action_t( ACTION_OTHER, "use_item", player ),
-    item( nullptr ),
     action( nullptr ),
     buff( nullptr ),
     cooldown_group( nullptr ),
@@ -9984,6 +10033,7 @@ struct use_item_t : public action_t
 
       if ( action )
       {
+        action->item        = item;
         action->action_list = action_list;
 
         // if the action is the same as the driver, has a direct/periodic damage effect, and the driver has a cast time,
@@ -12016,7 +12066,7 @@ std::unique_ptr<expr_t> player_t::create_expression( util::string_view expressio
         weapon_status =
             static_cast<double>( off_hand_weapon.group() == WEAPON_1H || off_hand_weapon.group() == WEAPON_SMALL );
       }
-      else 
+      else
       {
         weapon_e weapon_type = util::parse_weapon_type( splits[ 1 ] );
         if ( weapon_type != WEAPON_NONE )
@@ -13689,6 +13739,10 @@ void player_t::create_options()
                             midnight_opts.permafrost_essence_shield_proc_chance, 0.0, 1.0 ) );
   add_option(     opt_bool( "midnight.permafrost_essence_use_health_threshold",
                             midnight_opts.permafrost_essence_use_health_threshold ) );
+  add_option(    opt_float( "midnight.worldsong_emitter_uptime", 
+                            midnight_opts.worldsong_emitter_uptime, 0.0, 1.0 ) );
+  add_option(     opt_bool( "midnight.experimental_midnights_edge",
+                            midnight_opts.experimental_midnights_edge ) );
 }
 
 player_t* player_t::create( sim_t*, const player_description_t& )
